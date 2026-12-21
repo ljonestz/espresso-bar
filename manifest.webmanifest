@@ -1,0 +1,24 @@
+{
+  "name": "Lindsey's Espresso Bar",
+  "short_name": "Espresso Bar",
+  "description": "Multi-platform dial-in companion for Ninja Luxe Cafe Essential ES501",
+  "start_url": "./index.html",
+  "display": "standalone",
+  "background_color": "#FAFAF8",
+  "theme_color": "#FAFAF8",
+  "orientation": "any",
+  "icons": [
+    {
+      "src": "./icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "./icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}

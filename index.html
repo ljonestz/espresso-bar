@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="theme-color" content="#FAFAF8">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="Espresso Bar">
+  <title>Lindsey's Espresso Bar</title>
+  <link rel="icon" type="image/png" href="./icon-192.png">
+  <link rel="apple-touch-icon" href="./icon-192.png">
+  <link rel="manifest" href="./manifest.webmanifest">
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <div id="appRoot" class="app-shell">
+    <header class="app-topbar" id="appTopbar"></header>
+    <main class="app-body" id="appBody"></main>
+    <nav class="mobile-tabbar" id="mobileTabbar" aria-label="Primary navigation"></nav>
+    <div class="modal-backdrop hidden" id="modalLayer"></div>
+    <div class="standby-overlay hidden" id="standbyOverlay" role="button" tabindex="0" aria-label="Tap anywhere to wake"></div>
+    <div class="toast hidden" id="toastBanner" role="status" aria-live="polite"></div>
+  </div>
+
+  <label class="ios-haptic-hidden" for="iosHapticSwitch" id="iosHapticLabel" aria-hidden="true">h</label>
+  <input class="ios-haptic-hidden" type="checkbox" switch id="iosHapticSwitch" aria-hidden="true">
+
+  <script src="./icons.js"></script>
+  <script src="./tips.js"></script>
+  <script src="./data.js"></script>
+  <script src="./app.js"></script>
+  <script>
+    if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
+      window.addEventListener('load', function () {
+        navigator.serviceWorker.register('./sw.js').catch(function () {});
+      });
+    }
+  </script>
+</body>
+</html>
