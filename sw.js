@@ -1,13 +1,13 @@
-const CACHE_NAME = 'espresso-bar-v5';
+const CACHE_NAME = 'espresso-bar-v6';
 const ASSETS = [
   './',
   './index.html',
-  './styles.css',
-  './icons.js',
-  './tips.js',
-  './data.js',
-  './ai.js',
-  './app.js',
+  './styles.css?v=6',
+  './icons.js?v=6',
+  './tips.js?v=6',
+  './data.js?v=6',
+  './ai.js?v=6',
+  './app.js?v=6',
   './manifest.webmanifest',
   './icon-192.png',
   './icon-512.png'
@@ -34,7 +34,7 @@ self.addEventListener('fetch', (event) => {
   const url = new URL(req.url);
   if (url.origin !== self.location.origin) return;
   event.respondWith(
-    fetch(req)
+    fetch(req, { cache: 'no-cache' })
       .then((res) => {
         if (res && res.status === 200) {
           const copy = res.clone();

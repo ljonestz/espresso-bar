@@ -14,7 +14,7 @@
   <link rel="icon" type="image/png" href="./icon-192.png">
   <link rel="apple-touch-icon" href="./icon-192.png">
   <link rel="manifest" href="./manifest.webmanifest">
-  <link rel="stylesheet" href="./styles.css">
+  <link rel="stylesheet" href="./styles.css?v=6">
 </head>
 <body>
   <div id="appRoot" class="app-shell">
@@ -29,15 +29,24 @@
   <label class="ios-haptic-hidden" for="iosHapticSwitch" id="iosHapticLabel" aria-hidden="true">h</label>
   <input class="ios-haptic-hidden" type="checkbox" switch id="iosHapticSwitch" aria-hidden="true">
 
-  <script src="./icons.js"></script>
-  <script src="./tips.js"></script>
-  <script src="./data.js"></script>
-  <script src="./ai.js"></script>
-  <script src="./app.js"></script>
+  <script src="./icons.js?v=6"></script>
+  <script src="./tips.js?v=6"></script>
+  <script src="./data.js?v=6"></script>
+  <script src="./ai.js?v=6"></script>
+  <script src="./app.js?v=6"></script>
   <script>
     if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
       window.addEventListener('load', function () {
-        navigator.serviceWorker.register('./sw.js').catch(function () {});
+        var hadController = Boolean(navigator.serviceWorker.controller);
+        var reloaded = false;
+        navigator.serviceWorker.addEventListener('controllerchange', function () {
+          if (!hadController || reloaded) return;
+          reloaded = true;
+          window.location.reload();
+        });
+        navigator.serviceWorker.register('./sw.js', { updateViaCache: 'none' })
+          .then(function (reg) { return reg.update(); })
+          .catch(function () {});
       });
     }
   </script>
