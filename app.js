@@ -345,10 +345,10 @@
       <div class="brand-group">
         <button class="brand-mark-btn" onclick="window.__app.go('bar')" title="On bar">
           ${I.brandMark(20)}
-          <span class="brand-name">Lindsey's Espresso Bar</span>
+          <span class="brand-name">L's Espresso Bar</span>
         </button>
         <button class="tod-pill" onclick="window.__app.cycleTod()" title="Click to cycle time-of-day preview">
-          ${I.todIcon(todMeta.slot, 13)}
+          ${I.todIcon(todMeta.slot, 12)}
           <span>${esc(todLabel)}</span>
         </button>
       </div>
@@ -362,12 +362,13 @@
         <button class="nav-btn desktop-only ${screen === 'standby' ? 'active' : ''}" onclick="window.__app.go('standby')">
           ${I.uiIcon('moon', 14)}<span>Standby</span>
         </button>
-        <button class="sync-pill" onclick="window.__app.syncNow()" title="Cloud sync status">
+        <button class="sync-pill" onclick="window.__app.syncNow(false)" title="Cloud sync: ${esc(syncStatus.text)}">
+          ${I.cloudIcon(13)}
           <span class="sync-dot ${syncStatus.mode}"></span>
           <span class="sync-text">${esc(syncStatus.text)}</span>
         </button>
         <button class="nav-btn icon-only ${screen === 'settings' || screen === 'history' ? 'active' : ''}" onclick="window.__app.go('settings')" title="Settings">
-          ${I.uiIcon('sliders', 16)}
+          ${I.uiIcon('sliders', 15)}
         </button>
       </div>
     `;
@@ -400,112 +401,108 @@
     const slotNames = { 1: 'Morning', 2: 'Afternoon', 3: 'Evening' };
 
     const heroAge = D.effectiveAge(hero);
-    const heroAgeLabel = hero.frozen ? `${heroAge} d thawed` : `${heroAge} d`;
-    const grindChanged = lastBean && lastBean.id !== hero.id && Number(lastBean.grind) !== Number(hero.grind);
+    const heroAgeLabel = hero.frozen ? `Thawed · ${heroAge} d` : `${heroAge} d`;
+    const ghostGrind = lastBean && lastBean.id !== hero.id ? Number(lastBean.grind) : null;
+    const grindChanged = ghostGrind != null && ghostGrind !== Number(hero.grind);
     const dailyTip = T.currentTipForBean(hero);
 
     return `
       <div class="bar-layout">
-        <section class="hero-pane">
-          <div class="hero-head">
-            <div class="hero-id" onclick="window.__app.editBean('${hero.id}')" title="Tap to edit recipe or swap">
-              <span class="slot-icon-badge lg">${I.todIcon(hero.slot, 22)}</span>
-              <div style="min-width:0;">
-                <div class="hero-title">${esc(hero.name)}</div>
+        <article class="hero-card" style="--active-slot: ${hero.slot === 3 ? '#8DB2D3' : `var(--slot-${hero.slot})`};">
+          <div style="display:flex;flex-direction:column;gap:6px;">
+            <div class="hero-kicker-row">
+              <span class="hero-kicker"><span class="live-dot"></span>Up next &middot; ${slotNames[hero.slot]}</span>
+              ${I.roastPips(hero.roast)}
+            </div>
+            <div class="hero-title-row">
+              <div class="hero-id" onclick="window.__app.editBean('${hero.id}')" title="Tap to edit recipe or swap">
+                <div class="hero-name">${esc(hero.name)}</div>
                 <div class="hero-sub num">
-                  <span>${slotNames[hero.slot]} ${hero.decaf ? 'Decaf' : esc(hero.roast)}${hero.subtitle ? ' · ' + esc(hero.subtitle) : ''}</span>
-                  <span class="sub-meta-row">
-                    <span>${heroAgeLabel}</span>
-                    ${hero.frozen ? `<span class="frost-badge">${I.frostIcon(11)}<span>Frozen</span></span>` : ''}
-                  </span>
+                  <span>${esc(hero.roast)}${hero.subtitle ? ' · ' + esc(hero.subtitle) : ''} · ${heroAgeLabel}</span>
+                  ${hero.decaf ? `<span class="decaf-stamp">Decaf</span>` : ''}
                 </div>
               </div>
-            </div>
-            <button class="edit-icon-btn" onclick="window.__app.editBean('${hero.id}')" title="Edit bean settings">
-              ${I.uiIcon('edit', 15)}
-            </button>
-          </div>
-
-          <div class="l2-card">
-            <div class="l2-top">
-              <div class="l2-dial-ring">
-                <span class="l2-dial-kicker">DIAL</span>
-                <span class="l2-dial-num num">${hero.grind}</span>
-                ${grindChanged ? `<span class="l2-dial-from num">${lastBean.grind} &rarr; ${hero.grind}</span>` : ''}
-              </div>
-              <div class="l2-badges">
-                ${tempPillHtml(hero.temp, 'hero')}
-                <span class="l2-strength-pill">${I.strengthBars(hero.strength, false, 15)}<span>${D.strengthLabel(hero.strength)} strength</span></span>
-              </div>
-            </div>
-            <div class="l2-strip num">
-              <div class="l2-cell">
-                <span class="l2-cell-lbl">${I.yieldIcon(13)}<span>OUT</span></span>
-                <span class="l2-cell-val">${D.formatYieldTarget(hero)}</span>
-              </div>
-              <div class="l2-cell">
-                <span class="l2-cell-lbl">${I.timerIcon(13)}<span>TIME</span></span>
-                <span class="l2-cell-val">${D.formatTimeTarget(hero)}</span>
-              </div>
-            </div>
-          </div>
-
-          <div class="tip-card">
-            <div class="tip-card-head">
-              <span class="tip-topic">${I.tipIcon(13)}<span>${esc(dailyTip.topic)}</span></span>
-              <button class="tip-next-btn" onclick="window.__app.nextTip()" title="Show another tip">
-                ${I.uiIcon('refresh', 11)}<span>Next tip</span>
+              <button class="edit-hero-btn" onclick="window.__app.editBean('${hero.id}')" title="Edit bean settings">
+                ${I.uiIcon('edit', 14)}
               </button>
             </div>
-            <div class="tip-text">${esc(dailyTip.text)}</div>
+          </div>
+
+          <div class="hero-module">
+            <div class="hero-mod-top">
+              <div class="radial-dial-wrap">
+                ${I.radialDialSvg(hero.grind, ghostGrind)}
+                <span class="dial-micro">DIAL</span>
+                <span class="dial-big num">${hero.grind}</span>
+                ${grindChanged ? `<span class="dial-delta num">${ghostGrind} &rarr; ${hero.grind}</span>` : ''}
+              </div>
+              <div class="hero-spec-stack">
+                ${tempPillHtml(hero.temp, 'hero')}
+                <span class="strength-pill">${I.strengthBars(hero.strength, false, 14)}<span>${D.strengthLabel(hero.strength)} strength</span></span>
+              </div>
+            </div>
+            <div class="hero-mod-strip num">
+              <div class="mod-cell">
+                <span class="mod-lbl">OUT</span>
+                <span class="mod-val">${D.formatYieldTarget(hero)}</span>
+              </div>
+              <div class="mod-cell">
+                <span class="mod-lbl">TIME</span>
+                <span class="mod-val">${D.formatTimeTarget(hero)}</span>
+              </div>
+            </div>
           </div>
 
           <button class="btn primary full hero-cta" onclick="window.__app.openLogger('${hero.id}')">
-            ${I.uiIcon('timer', 16)}
+            ${I.uiIcon('timer', 15)}
             <span>Log shot</span>
           </button>
-        </section>
 
-        <section class="rail-pane">
+          <div class="hero-tip-footer">
+            <div class="hero-tip-text"><strong>${esc(dailyTip.topic)}:</strong> ${esc(dailyTip.text)}</div>
+            <button class="tip-next" onclick="window.__app.nextTip()" title="Show another tip">Next &rarr;</button>
+          </div>
+        </article>
+
+        <section class="rail-stack">
+          <div class="section-divider-lbl">Other slots today</div>
           ${others.map(b => {
             const changes = D.computeSwitchChanges(lastBean, b);
             const age = D.effectiveAge(b);
             const isDialed = b.lastShot && b.lastShot.verdict === 5;
+            const bAgeText = b.frozen ? `Thawed · ${age} d` : `${age} d`;
             return `
-            <div class="rail-card">
-                <div class="rail-card-body">
+              <article class="rail-card" style="--slot-color: var(--slot-${b.slot});">
                 <div class="rail-top">
                   <div class="rail-id" onclick="window.__app.editBean('${b.id}')" title="Tap to edit recipe or swap">
-                    <span class="slot-icon-badge">${I.todIcon(b.slot, 18)}</span>
-                    <div style="min-width:0;">
-                      <div class="rail-title">${esc(b.name)}</div>
-                      <div class="rail-sub num">
-                        <span>${slotNames[b.slot]} ${b.decaf ? 'Decaf' : esc(b.roast)}, ${age} d</span>
-                        ${b.frozen ? `<span class="frost-badge">${I.frostIcon(10)}<span>Thawed</span></span>` : ''}
-                      </div>
+                    <div class="rail-kicker">${slotNames[b.slot]}</div>
+                    <div class="rail-name">${esc(b.name)}</div>
+                    <div class="rail-sub num">
+                      <span>${esc(b.roast)} · ${bAgeText}</span>
+                      ${b.decaf ? `<span class="decaf-stamp">Decaf</span>` : ''}
+                      ${I.roastPips(b.roast)}
                     </div>
                   </div>
-                  <div class="rail-dial-cluster">
-                    <span class="rail-dial-label">GRIND</span>
+                  <div class="rail-dial-box">
+                    <span class="rail-dial-lbl">DIAL</span>
                     <span class="rail-dial-num num">${b.grind}</span>
                   </div>
                 </div>
 
-                <div class="rail-meta-strip num">
+                <div class="rail-meta">
                   ${tempPillHtml(b.temp, 'compact')}
-                  ${I.strengthBars(b.strength, false, 13)}
-                  <span style="display:inline-flex;align-items:center;gap:4px;">${I.yieldIcon(12)}<strong>${D.formatYieldTarget(b)}</strong></span>
-                  <span style="display:inline-flex;align-items:center;gap:4px;">${I.timerIcon(12)}<strong>${D.formatTimeTarget(b)}</strong></span>
-                </div>
+                  <span><strong>${D.formatYieldTarget(b)}</strong></span>
+                  <span>&middot;</span>
+                  <span><strong>${D.formatTimeTarget(b)}</strong></span>
                 </div>
 
                 <div class="rail-bottom">
                   ${changes.length > 0
-                    ? `<div class="rail-cue switch num">${I.dialIcon(12)}<span>${esc(changes.map(c => c.text).join(' · '))}</span></div>`
-                    : `<div class="rail-cue ${isDialed ? 'dialed' : ''}">${esc(b.coachCue)}</div>`}
+                    ? `<span class="diff-chip">${esc(changes.map(c => c.text).join(' · '))}</span>`
+                    : `<span class="dialed-chip">${isDialed ? 'Locked in 5/5' : 'Current dial'}</span>`}
                   <button class="btn rail-cta" onclick="window.__app.openLogger('${b.id}')">Log shot</button>
                 </div>
-              </div>
+              </article>
             `;
           }).join('')}
         </section>
@@ -822,29 +819,31 @@
             ` : ''}
           </div>
 
-          <div class="logger-right">
-            <div class="setting-card">
-              <div style="display:flex;justify-content:space-between;align-items:center;">
-                <span class="field-label">${est.isCustom ? 'Custom first pull' : 'Suggested first pull'}</span>
-                <span class="num" style="font-size:11.5px;color:var(--slate);">${est.age} d effective</span>
+          <div class="newbag-preview-card">
+            <div style="display:flex;justify-content:space-between;align-items:center;">
+              <span class="hero-kicker" style="color:var(--dial-active);">${est.isCustom ? 'Custom first pull' : 'Suggested first pull'}</span>
+              <span class="mono num" style="font-size:10.5px;color:var(--hero-slate);">${est.age} d effective</span>
+            </div>
+            <div style="display:flex;align-items:center;gap:18px;flex-wrap:wrap;">
+              <div class="radial-dial-wrap">
+                ${I.radialDialSvg(est.grind, null)}
+                <span class="dial-micro">DIAL</span>
+                <span class="dial-big num">${est.grind}</span>
               </div>
-              <div style="display:flex;align-items:center;justify-content:space-between;">
-                <span class="hero-dial-num num" style="font-size:52px;">${est.grind}</span>
+              <div class="hero-spec-stack">
                 <div class="stepper-ctrl">
-                  <button class="step-btn" onclick="window.__app.overrideBagGrind(${est.grind - 1})">&minus;</button>
-                  <button class="step-btn" onclick="window.__app.overrideBagGrind(${est.grind + 1})">+</button>
+                  <button class="step-btn" style="background:#2A231D;border-color:#46382C;color:#F7F1E6;" onclick="window.__app.overrideBagGrind(${est.grind - 1})">&minus;</button>
+                  <button class="step-btn" style="background:#2A231D;border-color:#46382C;color:#F7F1E6;" onclick="window.__app.overrideBagGrind(${est.grind + 1})">+</button>
                 </div>
-              </div>
-              <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;" class="num">
-                <button class="toggle-chip" style="border:none;background:transparent;padding:0;" onclick="window.__app.cycleBagTemp('${est.temp}')">${tempPillHtml(est.temp, 'compact')}</button>
-                <button class="toggle-chip" onclick="window.__app.cycleBagStrength(${est.strength})">${I.strengthDots(est.strength, true)}</button>
-                <span style="font-size:12px;color:var(--slate);">${est.dose.toFixed(0)} g -> ${est.targetYieldMin}-${est.targetYieldMax} g</span>
+                <button style="border:none;background:transparent;padding:0;cursor:pointer;width:fit-content;" onclick="window.__app.cycleBagTemp('${est.temp}')">${tempPillHtml(est.temp, 'compact')}</button>
+                <button class="strength-pill" style="cursor:pointer;" onclick="window.__app.cycleBagStrength(${est.strength})">${I.strengthBars(est.strength, true, 13)}</button>
+                <span class="mono num" style="font-size:11.5px;color:var(--hero-slate);">${est.dose.toFixed(0)} g &rarr; ${est.targetYieldMin}-${est.targetYieldMax} g</span>
               </div>
             </div>
 
-            <div style="font-size:11.5px;color:var(--slate);line-height:1.4;">
+            <div style="font-size:11.5px;color:var(--hero-slate);line-height:1.4;">
               ${est.isCustom
-                ? `Custom starting point set. <button class="text-link" onclick="window.__app.resetBagOverride()">Reset to estimate</button>`
+                ? `Custom starting point set. <button class="text-link" style="color:var(--dial-active);" onclick="window.__app.resetBagOverride()">Reset to estimate</button>`
                 : `Basis: ${esc(est.notes.join(', '))}.`}
             </div>
 
@@ -870,18 +869,19 @@
         <div class="scroll-list">
           ${shelf.length === 0 ? `<div style="padding:24px 0;color:var(--slate);font-size:13px;">No bags stored on the shelf.</div>` : ''}
           ${shelf.map(b => `
-            <div class="list-row">
+            <div class="list-card">
               <div class="list-main">
                 <div class="list-title">
                   <span>${esc(b.name)}</span>
-                  ${b.subtitle ? `<span style="font-weight:400;color:var(--muted);font-size:12px;">${esc(b.subtitle)}</span>` : ''}
-                  ${b.frozen ? `<span class="frost-badge">${I.frostIcon(10)}<span>Thawed</span></span>` : ''}
+                  ${b.subtitle ? `<span style="font-family:var(--font-sans);font-weight:400;color:var(--muted);font-size:12px;">${esc(b.subtitle)}</span>` : ''}
+                  ${b.decaf ? `<span class="decaf-stamp">Decaf</span>` : ''}
+                  ${I.roastPips(b.roast)}
                 </div>
                 <div class="list-sub num">
-                  <span>${b.decaf ? 'Decaf' : esc(b.roast)}</span>
+                  <span>${esc(b.roast)}${b.frozen ? ' · Thawed' : ''}</span>
                   <span>· Dial <strong>${b.grind}</strong></span>
                   ${tempPillHtml(b.temp, 'compact')}
-                  ${I.strengthDots(b.strength, true)}
+                  ${I.strengthBars(b.strength, true, 12)}
                   <span>· ${D.formatYieldTarget(b)} in ${D.formatTimeTarget(b)}</span>
                 </div>
                 ${b.notes ? `<div class="list-advice">${esc(b.notes)}</div>` : ''}
@@ -917,19 +917,19 @@
           ${list.map(s => {
             const tLabel = (D.TASTE_LEVELS.find(x => x.id === s.tasteLevel) || {}).short || 'Balanced';
             return `
-              <div class="list-row">
+              <div class="list-card">
                 <div class="list-main">
                   <div class="list-title">
                     <span>${esc(s.beanName)}</span>
-                    <span class="num" style="font-weight:400;color:var(--muted);font-size:11.5px;">${esc(s.at)}</span>
-                    ${Array.isArray(s.tags) && s.tags.length > 0 ? s.tags.map(t => `<span class="stop-badge">${esc(t)}</span>`).join('') : ''}
+                    <span class="mono num" style="font-weight:400;color:var(--muted);font-size:11px;">${esc(s.at)}</span>
+                    ${Array.isArray(s.tags) && s.tags.length > 0 ? s.tags.map(t => `<span class="diff-chip">${esc(t)}</span>`).join('') : ''}
                   </div>
                   <div class="list-advice">${esc(s.advice)}</div>
                 </div>
                 <div class="list-right num">
                   <div style="display:flex;align-items:center;gap:6px;">
                     ${tempPillHtml(s.temp, 'compact')}
-                    <span style="font-size:12.5px;font-weight:600;">Dial ${s.grind}, ${s.yieldG} g in ${s.timeS} s</span>
+                    <span class="mono" style="font-size:12px;font-weight:600;">Dial ${s.grind}, ${s.yieldG} g in ${s.timeS} s</span>
                   </div>
                   <div style="font-size:11.5px;color:var(--slate);">${esc(tLabel)}, ${s.verdict}/5</div>
                 </div>
@@ -1035,8 +1035,8 @@
         <div class="standby-clock num">${hh}:${mm}</div>
         <div class="standby-brand">
           ${I.brandMark(20)}
-          <span>Lindsey's Espresso Bar</span>
-          <span style="color:#66625B;">${esc(todMeta.label)}</span>
+          <span>L's Espresso Bar</span>
+          <span style="color:#7C6E5F;">${esc(todMeta.label)}</span>
         </div>
       </div>
       <div class="standby-right">

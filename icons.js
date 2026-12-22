@@ -184,6 +184,42 @@
     </svg>`;
   }
 
+  /** Real 25-step ES501 radial SVG dial with active brass/copper notch + optional ghost mark */
+  function radialDialSvg(grind, ghostGrind) {
+    const cx = 60, cy = 60, rIn = 46, rOut = 53, rMajor = 56;
+    const startDeg = -225;
+    const spanDeg = 270;
+    const gNum = Number(grind) || 1;
+    const ghostNum = ghostGrind != null ? Number(ghostGrind) : null;
+    let ticks = '';
+    for (let i = 1; i <= 25; i++) {
+      const angle = (startDeg + ((i - 1) / 24) * spanDeg) * (Math.PI / 180);
+      const isActive = i === gNum;
+      const isGhost = ghostNum != null && ghostNum !== gNum && i === ghostNum;
+      const isMajor = i === 1 || i === 5 || i === 10 || i === 15 || i === 20 || i === 25;
+      const x1 = cx + Math.cos(angle) * (isActive ? rIn - 2 : rIn);
+      const y1 = cy + Math.sin(angle) * (isActive ? rIn - 2 : rIn);
+      const r2 = isActive ? rMajor + 1 : (isMajor ? rMajor - 1 : rOut);
+      const x2 = cx + Math.cos(angle) * r2;
+      const y2 = cy + Math.sin(angle) * r2;
+      const stroke = isActive ? 'var(--dial-active)' : (isGhost ? 'var(--dial-ghost)' : 'var(--dial-tick)');
+      const sw = isActive ? 3.2 : (isGhost ? 2.4 : (isMajor ? 1.8 : 1.2));
+      ticks += `<line x1="${x1.toFixed(1)}" y1="${y1.toFixed(1)}" x2="${x2.toFixed(1)}" y2="${y2.toFixed(1)}" stroke="${stroke}" stroke-width="${sw}" stroke-linecap="round"${isGhost ? ' stroke-dasharray="2 2"' : ''}/>`;
+    }
+    return `<svg viewBox="0 0 120 120" class="radial-dial-svg" aria-hidden="true">${ticks}</svg>`;
+  }
+
+  /** 4-pip roast depth indicator (1 Light .. 4 Dark) */
+  function roastPips(roast) {
+    const r = String(roast || 'Med').toLowerCase();
+    const level = r === 'light' ? 1 : (r === 'med-dark' ? 3 : (r === 'dark' ? 4 : 2));
+    let s = `<span class="roast-pips" title="Roast: ${roast || 'Med'}">`;
+    for (let i = 1; i <= 4; i++) {
+      s += `<span class="roast-pip${i <= level ? ' on' : ''}" aria-hidden="true"></span>`;
+    }
+    return s + '</span>';
+  }
+
   global.EspressoIcons = {
     brandMark,
     todIcon,
@@ -198,6 +234,8 @@
     uiIcon,
     bagIcon,
     dialIcon,
-    cloudIcon
+    cloudIcon,
+    radialDialSvg,
+    roastPips
   };
 })(window);

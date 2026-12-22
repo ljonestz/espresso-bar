@@ -97,7 +97,7 @@
     },
     {
       id: 'b_chronic_11pm',
-      name: 'Chronic - 11 PM',
+      name: 'Chronic - 11PM',
       subtitle: 'Peru Decaf',
       roast: 'Med',
       decaf: true,
@@ -253,7 +253,7 @@
     {
       id: 's_11pm_20261219',
       beanId: 'b_chronic_11pm',
-      beanName: 'Chronic - 11 PM',
+      beanName: 'Chronic - 11PM',
       grind: 7, temp: 'Low', strength: 3, dose: 18.0, yieldG: 29, timeS: 24,
       tasteLevel: 3, tags: [], verdict: 5,
       at: '2026-12-19',
@@ -325,7 +325,7 @@
     {
       id: 's_11pm_20261210_b',
       beanId: 'b_chronic_11pm',
-      beanName: 'Chronic - 11 PM',
+      beanName: 'Chronic - 11PM',
       grind: 7, temp: 'Low', strength: 3, dose: 18.0, yieldG: 29, timeS: 24,
       tasteLevel: 3, tags: [], verdict: 5,
       at: '2026-12-10',
@@ -334,7 +334,7 @@
     {
       id: 's_11pm_20261210_a',
       beanId: 'b_chronic_11pm',
-      beanName: 'Chronic - 11 PM',
+      beanName: 'Chronic - 11PM',
       grind: 8, temp: 'Low', strength: 3, dose: 18.0, yieldG: 28, timeS: 18,
       tasteLevel: 2, tags: [], verdict: 3,
       at: '2026-12-10',
@@ -398,6 +398,15 @@
 
   function clamp(v, lo, hi) {
     return Math.max(lo, Math.min(hi, v));
+  }
+
+  function roastDepth(roast) {
+    const r = String(roast || 'Med').toLowerCase();
+    if (r === 'light') return 1;
+    if (r === 'med') return 2;
+    if (r === 'med-dark') return 3;
+    if (r === 'dark') return 4;
+    return 2;
   }
 
   function strengthLabel(level) {
@@ -738,6 +747,7 @@
     SEED_BEANS,
     SEED_SHOTS,
     clamp,
+    roastDepth,
     strengthLabel,
     parseIsoDate,
     daysBetween,
