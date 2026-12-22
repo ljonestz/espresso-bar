@@ -154,7 +154,10 @@
       upload: '<path d="M12 15V4"/><path d="M7.5 8.5L12 4l4.5 4.5"/><path d="M5 19.5h14"/>',
       swap: '<path d="M7 7h12l-3-3"/><path d="M17 17H5l3 3"/>',
       bar: '<rect x="4" y="4" width="6.5" height="16" rx="1.5"/><rect x="13.5" y="4" width="6.5" height="7" rx="1.5"/><rect x="13.5" y="13" width="6.5" height="7" rx="1.5"/>',
-      refresh: '<path d="M19.5 11a7.5 7.5 0 1 0-1.9 5.5"/><path d="M19.5 6.5V11H15"/>'
+      refresh: '<path d="M19.5 11a7.5 7.5 0 1 0-1.9 5.5"/><path d="M19.5 6.5V11H15"/>',
+      camera: '<path d="M4 8.5A2 2 0 0 1 6 6.5h2.2l1.3-2h5l1.3 2H18a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-8Z"/><circle cx="12" cy="12.5" r="3.4"/>',
+      sparkle: '<path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3Z"/><path d="M19 3.5v3M20.5 5h-3"/>',
+      send: '<path d="M21 3L10 14"/><path d="M21 3l-7 18-4-7-7-4 18-7Z"/>'
     };
     return `<svg ${attrs(s, 'ui-ico-' + name)}>${paths[name] || ''}</svg>`;
   }

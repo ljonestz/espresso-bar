@@ -1,4 +1,4 @@
-const CACHE_NAME = 'espresso-bar-v4';
+const CACHE_NAME = 'espresso-bar-v5';
 const ASSETS = [
   './',
   './index.html',
@@ -6,6 +6,7 @@ const ASSETS = [
   './icons.js',
   './tips.js',
   './data.js',
+  './ai.js',
   './app.js',
   './manifest.webmanifest',
   './icon-192.png',

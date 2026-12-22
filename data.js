@@ -533,14 +533,28 @@
     const grind = draft.overrideGrind != null ? draft.overrideGrind : estGrind;
     const temp = draft.overrideTemp != null ? draft.overrideTemp : estTemp;
     const strength = draft.overrideStrength != null ? draft.overrideStrength : estStrength;
-    const isCustom = draft.overrideGrind != null || draft.overrideTemp != null || draft.overrideStrength != null;
 
     const ratio = strength === 3 ? (draft.decaf ? 1.65 : 2.0) : (strength === 2 ? 2.5 : 3.2);
     const midY = Math.round(dose * ratio);
-    const targetYieldMin = draft.decaf ? Math.max(24, midY - 2) : midY;
-    const targetYieldMax = draft.decaf ? midY : midY + (draft.roast === 'Light' ? 3 : 2);
-    const targetTimeMin = draft.decaf ? 22 : (draft.roast === 'Light' ? 28 : 26);
-    const targetTimeMax = draft.decaf ? 26 : (draft.roast === 'Light' ? 30 : 29);
+    const estYieldMin = draft.decaf ? Math.max(24, midY - 2) : midY;
+    const estYieldMax = draft.decaf ? midY : midY + (draft.roast === 'Light' ? 3 : 2);
+    const estTimeMin = draft.decaf ? 22 : (draft.roast === 'Light' ? 28 : 26);
+    const estTimeMax = draft.decaf ? 26 : (draft.roast === 'Light' ? 30 : 29);
+
+    const targetYieldMin = draft.overrideYieldMin != null ? clamp(Number(draft.overrideYieldMin), 15, 70) : estYieldMin;
+    const targetYieldMax = draft.overrideYieldMax != null ? clamp(Number(draft.overrideYieldMax), targetYieldMin, 70) : Math.max(targetYieldMin, estYieldMax);
+    const targetTimeMin = draft.overrideTimeMin != null ? clamp(Number(draft.overrideTimeMin), 12, 55) : estTimeMin;
+    const targetTimeMax = draft.overrideTimeMax != null ? clamp(Number(draft.overrideTimeMax), targetTimeMin, 55) : Math.max(targetTimeMin, estTimeMax);
+    const manualStop = draft.overrideManualStop != null ? Boolean(draft.overrideManualStop) : Boolean(draft.decaf);
+
+    const isCustom = draft.overrideGrind != null
+      || draft.overrideTemp != null
+      || draft.overrideStrength != null
+      || draft.overrideYieldMin != null
+      || draft.overrideYieldMax != null
+      || draft.overrideTimeMin != null
+      || draft.overrideTimeMax != null
+      || draft.overrideManualStop != null;
 
     return {
       grind,
@@ -549,7 +563,7 @@
       dose,
       targetYieldMin,
       targetYieldMax,
-      manualStop: Boolean(draft.decaf),
+      manualStop,
       targetTimeMin,
       targetTimeMax,
       age,

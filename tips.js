@@ -4,9 +4,9 @@
   const SEEN_KEY = 'espresso_bar_seen_tips_v1';
 
   /**
-   * 48 distinct, conversational barista learning tips grounded in specialty
-   * espresso science (Barista Hustle / James Hoffmann) and Ninja Luxe Cafe
-   * ES501 mechanics. Zero em dashes. Designed to teach without repeating.
+   * 96 distinct, hobbyist-level espresso insights grounded in specialty coffee
+   * science, terroir, botany, processing, decaf chemistry, and Ninja Luxe Cafe
+   * ES501 mechanics. Zero em dashes. Non-repeating cycle via localStorage.
    */
   const TIPS_BANK = [
     // Stopping early & late (8)
@@ -117,7 +117,111 @@
     { id: 'p6', topic: 'Keep the dial note honest', tags: ['dialed', 'general'],
       text: 'Even a 5/5 locked-in recipe will drift as weather and bean age shift. Logging small 1-click updates keeps future bags starting closer.' },
     { id: 'p7', topic: 'Rinse between beans', tags: ['general'],
-      text: 'Quickly wiping the portafilter dry before switching from a morning blend to evening decaf prevents residual oils from muddying the next taste.' }
+      text: 'Quickly wiping the portafilter dry before switching from a morning blend to evening decaf prevents residual oils from muddying the next taste.' },
+
+    // Origins & Terroir (22) - hobbyist depth
+    { id: 'o1', topic: 'Ethiopia: Yirgacheffe vs. Guji', tags: ['ethiopia', 'washed', 'natural', 'light', 'high-alt'],
+      text: 'Yirgacheffe washed lots lean into bergamot and jasmine via cooler high-elevation maturation, while neighboring Guji often pushes denser peach, black tea, and stone-fruit structure.' },
+    { id: 'o2', topic: 'Ethiopia: Sidama landraces', tags: ['ethiopia', 'light', 'high-alt'],
+      text: 'Ethiopian landrace ("heirloom") lots blend dozens of genetically distinct trees with uneven bean sizes, which produces bimodal fines in the grinder and calls for slightly coarser dials or longer ratios.' },
+    { id: 'o3', topic: 'Kenya: Double-washed clarity', tags: ['kenya', 'washed', 'light', 'high-alt'],
+      text: 'Classic Kenyan washing ferments twice with a clean-water soak (often up to 72 hours), stabilizing organic acids and intensifying the signature blackcurrant and grapefruit sparkle.' },
+    { id: 'o4', topic: 'Kenya: Phosphoric brightness', tags: ['kenya', 'washed', 'light'],
+      text: 'Unlike the malic or citric bite of most Central Americans, high-altitude Kenyan lots carry notable phosphoric acid, which feels sparkling and sweet rather than sharp when extracted around 1:2.5.' },
+    { id: 'o5', topic: 'Guatemala: Antigua vs. Huehue', tags: ['guatemala', 'washed', 'high-alt'],
+      text: 'Antigua volcanic pumice retains moisture and drives cocoa and spice, whereas Huehuetenango sits on non-volcanic limestone catching warm Mexican air, pushing ripening past 2,000 m with brighter orchard fruit.' },
+    { id: 'o6', topic: 'Guatemala: High-density beans', tags: ['guatemala', 'high-alt', 'washed'],
+      text: 'Strictly Hard Bean (SHB) Guatemalans grown above 1,350 m develop tight cell walls; if a dial-in tastes hollow rather than sour, bumping brew temp up unlocks bound sweetness faster than grinding finer.' },
+    { id: 'o7', topic: 'Colombia: Huila microclimates', tags: ['colombia', 'washed', 'high-alt'],
+      text: 'Andean valleys let Huila harvest twice a year with crisp temperature swings between sun and mist, yielding balanced panela sweetness and red-apple acidity that adapts smoothly to 1:2 espresso.' },
+    { id: 'o8', topic: 'Colombia: Nariño vs. Cauca', tags: ['colombia', 'washed', 'high-alt'],
+      text: 'Near the equator in Nariño, warm canyon drafts let coffee thrive above 2,200 m with intense citric sweetness; neighboring Cauca benefits from the Popayán plateau for silky body and caramel balance.' },
+    { id: 'o9', topic: 'Peru: Cajamarca & Amazonas', tags: ['peru', 'washed', 'high-alt'],
+      text: 'Northern Peruvian smallholder lots are predominantly shade-grown and organic by tradition, yielding clean almond, poached-pear, and milk-chocolate profiles that reward gentle Med-temp extractions.' },
+    { id: 'o10', topic: 'Peru: Late-harvest seasonality', tags: ['peru', 'washed', 'blend'],
+      text: 'Peru harvests primarily from May through September, so fresh-crop arrivals land in late autumn and hold sweet, low-astringency solubility well through winter compared to older Central American lots.' },
+    { id: 'o11', topic: 'Uganda: Rwenzori vs. Elgon', tags: ['uganda', 'washed', 'natural', 'blend'],
+      text: 'Specialty Ugandan Arabica splits between volcanic Mount Elgon (Bugisu, cocoa and spiced plum) and the glacier-fed Rwenzori range (juicy fig and darker berry), both bringing plush crema structure to blends.' },
+    { id: 'o12', topic: 'Uganda: Blend anchor effect', tags: ['uganda', 'blend', 'peru'],
+      text: 'Pairing high-grown Peruvian sweetness with dense Ugandan Arabica creates a wider sweet spot on the dial: the Ugandan body buffers acidity while keeping the finish clean at 1:1.9 to 1:2.1.' },
+    { id: 'o13', topic: 'Brazil: Cerrado Mineiro', tags: ['brazil', 'natural', 'blend'],
+      text: 'Predictable dry harvests and lower elevations (800 to 1,200 m) make Cerrado Mineiro naturals softer and more porous than high-altitude African beans, so they dissolve rapidly and prefer slightly coarser grinds.' },
+    { id: 'o14', topic: 'Brazil: Sul de Minas solubility', tags: ['brazil', 'natural', 'blend'],
+      text: 'Sul de Minas pulped naturals pack high lipid and sucrose levels with muted acidity; pushing past 1:2.2 or High temp quickly pulls papery bitterness, so tight ratios shine brightest.' },
+    { id: 'o15', topic: 'Costa Rica: Tarrazu honey', tags: ['costa rica', 'honey', 'washed', 'high-alt'],
+      text: 'Costa Rica micro-mills pioneered color-coded honey tiers (yellow, red, black) to dial in body without the wildness of full naturals, making Tarrazu lots forgiving on espresso around 1:2.2.' },
+    { id: 'o16', topic: 'Panama: Boquete cloud forest', tags: ['panama', 'washed', 'gesha', 'high-alt'],
+      text: 'Barú volcano micro-lots sit under constant bajareque mist that slows cherry ripening to a crawl, concentrating aromatic terpene precursors that vanish if roasted past light-medium or brewed with excess heat.' },
+    { id: 'o17', topic: 'Rwanda: Red-soil Bourbon', tags: ['rwanda', 'washed', 'bourbon', 'high-alt'],
+      text: 'Iron-rich volcanic soils and high-elevation Red Bourbon give washed Rwandan lots a crisp blood-orange and black-tea snap; keep puck prep careful since potato-defect screening is rigorous but fines run high.' },
+    { id: 'o18', topic: 'Sumatra: Wet-hulled body', tags: ['sumatra', 'natural', 'dark'],
+      text: 'Sumatran Giling Basah removes parchment while beans are still soft (~30 to 35% moisture), warping bean geometry and boosting woody, herbal, low-acid viscosity that thrives at Low temp and shorter pulls.' },
+    { id: 'o19', topic: 'Yemen: Terraced dry heirlooms', tags: ['yemen', 'natural', 'high-alt'],
+      text: 'Arid mountain terraces force Yemeni cherries to dry rapidly on stone rooftops, concentrating dried-date, cardamom, and dark-cocoa aromatics inside tiny, irregular seeds that produce noticeable fines.' },
+    { id: 'o20', topic: 'Burundi: High-altitude spice', tags: ['burundi', 'washed', 'bourbon', 'high-alt'],
+      text: 'Like Rwanda, Burundi farms mostly Bourbon above 1,600 m, often adding a slightly wilder baking-spice and dried-hibiscus finish that opens dramatically with a 1:2.4 ratio and High temp.' },
+    { id: 'o21', topic: 'El Salvador: Volcanic Pacamara', tags: ['el salvador', 'washed', 'honey', 'pacamara'],
+      text: 'Salvadoran volcanic loams balance soft acidity with nougat sweetness; when pulling giant Pacamara lots, expect faster initial flow and grind a click finer than Caturra at the same roast.' },
+    { id: 'o22', topic: 'Honduras & Chiapas balance', tags: ['honduras', 'mexico', 'washed'],
+      text: 'High-grown Marcala (Honduras) and Chiapas (Mexico) lots bridge Central American brightness and nutty comfort, delivering forgiving crema and sweet chocolate finishes that hold up brilliantly in milk drinks.' },
+
+    // Varietals & Botany (10)
+    { id: 'v1', topic: 'Bourbon vs. Typica lineage', tags: ['bourbon', 'washed', 'general'],
+      text: 'Bourbon yields rounder, caramel-sweet cups than its cousin Typica, which trades yield for silky tea-like elegance. Most modern specialty cultivars in Latin America descend from one of these two lines.' },
+    { id: 'v2', topic: 'Pink Bourbon genetics', tags: ['bourbon', 'colombia', 'high-alt'],
+      text: 'DNA testing overturned the old myth that Pink Bourbon is just a Red/Yellow Bourbon cross; it carries distinct Ethiopian landrace ancestry, explaining its unexpected jasmine, guava, and citrus lift.' },
+    { id: 'v3', topic: 'Gesha aromatic chemistry', tags: ['gesha', 'panama', 'colombia', 'light'],
+      text: 'Gesha expresses unusually high concentrations of linalool and geraniol terpenes, the same volatiles behind bergamot and honeysuckle. Pulling it tighter than 1:2.3 often mutes those delicate aromatics.' },
+    { id: 'v4', topic: 'SL28 & SL34 origin', tags: ['kenya', 'high-alt', 'washed'],
+      text: 'Selected in 1930s Kenya by Scott Agricultural Labs for drought tolerance rather than cup score, SL28 (Bourbon lineage) and SL34 (French Mission) accidentally became gold standards for intense blackcurrant sweetness.' },
+    { id: 'v5', topic: 'Pacamara bean physics', tags: ['pacamara', 'el salvador', 'high-alt'],
+      text: 'Pacamara crosses giant Maragogipe with compact Pacas. Its huge seed develops slightly unevenly during roasting and shatters into a distinct particle spread, often benefiting from 10+ days of post-roast rest.' },
+    { id: 'v6', topic: 'Caturra & Catuai sugar', tags: ['colombia', 'guatemala', 'costa rica', 'brazil'],
+      text: 'Natural dwarf mutations of Bourbon and Mundo Novo, Caturra and Catuai produce dense cherries with reliable Brix sugar levels, giving predictable chocolate-and-citrus balance across Latin American blends.' },
+    { id: 'v7', topic: 'Maragogipe elephant beans', tags: ['mexico', 'el salvador', 'washed'],
+      text: 'First found in Bahia, Brazil, Maragogipe beans are roughly twice the size of typical Arabica, producing lighter, floral cups that need slightly finer grinding to match standard puck resistance.' },
+    { id: 'v8', topic: 'Laurina low-caffeine biology', tags: ['bourbon', 'decaf', 'light'],
+      text: 'Also called Bourbon Pointu, Laurina naturally contains roughly half the caffeine of normal Arabica without any decaffeination solvent, keeping delicate pear and rose notes intact with lower bitterness.' },
+    { id: 'v9', topic: 'Sidra hybrid lift', tags: ['colombia', 'ethiopia', 'light'],
+      text: 'Common in Ecuador and Colombia, Sidra merges Bourbon and Ethiopian landrace traits for syrupy body plus bright raspberry aromatics. It bridges traditional espresso sweetness and modern floral clarity.' },
+    { id: 'v10', topic: 'Robusta chemistry in blends', tags: ['blend', 'dark', 'uganda'],
+      text: 'Fine Robusta packs roughly twice the caffeine and higher chlorogenic acid than Arabica alongside fewer lipids, which stabilizes thick tiger-striped crema at the expense of sharper, grainier bitterness.' },
+
+    // Processing & Fermentation (10)
+    { id: 'r1', topic: 'Washed enzymatic clarity', tags: ['washed', 'high-alt'],
+      text: 'Submerged fermentation activates natural enzymes inside coffee mucilage to loosen sugars cleanly without infusing heavy fruit esters. The result highlights soil, altitude, and varietal over mill technique.' },
+    { id: 'r2', topic: 'Natural process structure', tags: ['natural', 'ethiopia', 'brazil'],
+      text: 'Drying whole cherries on raised beds infuses volatile esters into the seed while creating slightly more brittle cell walls. Expect naturals to generate extra fines and degas a little faster than washed lots.' },
+    { id: 'r3', topic: 'Honey mucilage spectrum', tags: ['honey', 'costa rica'],
+      text: 'White and yellow honeys dry quickly with little mucilage left, staying clean and floral; red and black honeys shade-dry longer under sticky pectin, building jammy body and lower perceived acidity.' },
+    { id: 'r4', topic: 'Pulped natural vs. honey', tags: ['brazil', 'honey'],
+      text: 'Brazil popularized pulped natural processing to save water and boost sweetness without risking full-natural over-fermentation, producing that classic hazelnut-cream espresso base with minimal astringency.' },
+    { id: 'r5', topic: 'Anaerobic maceration', tags: ['anaerobic', 'colombia', 'costa rica'],
+      text: 'Sealing cherries in oxygen-free tanks shifts microbes toward lactic and acetic pathways, creating cinnamon, boozy cherry, or yogurt-like notes. Lower density means faster extraction, so try cooler water first.' },
+    { id: 'r6', topic: 'Carbonic maceration', tags: ['anaerobic', 'light'],
+      text: 'Borrowed from Beaujolais winemaking, carbonic maceration pressurizes intact cherries with CO2 to ferment inside the skin before pulping, creating silky, bubblegum-sweet aromatics that shine around 1:2.2.' },
+    { id: 'r7', topic: 'Thermal shock washing', tags: ['colombia', 'anaerobic', 'washed'],
+      text: 'Some Colombian producers follow fermentation with alternating hot and cold water baths to open pores, infuse aromatics, and snap them shut. These lots often taste wildly fragrant yet extract unusually fast.' },
+    { id: 'r8', topic: 'Giling Basah moisture', tags: ['sumatra', 'dark'],
+      text: 'Hulling Sumatran coffee at 30 to 35% moisture instead of 11% cuts drying time in humid forests and gives the raw seed its distinctive blue-green tint, flattened ends, and signature earthy, syrupy cup.' },
+    { id: 'r9', topic: 'Yeast & koji inoculation', tags: ['anaerobic', 'colombia'],
+      text: 'Controlled inoculations with wine yeast or koji fungi skyrocket ester formation and bean solubility. If a heavily processed bag tastes boozy or cloying, pull shorter or drop brew temp to Low.' },
+    { id: 'r10', topic: 'Shade vs. sun maturation', tags: ['high-alt', 'peru', 'guatemala', 'washed'],
+      text: 'Under forest canopy, cherries absorb cooler light and ripen weeks slower than full-sun crops. That extra hang time stacks sucrose and organic acids, yielding cleaner sweetness after roasting.' },
+
+    // Decaf Chemistry & Behavior (6)
+    { id: 'd1', topic: 'Sugarcane EA decaf', tags: ['decaf', 'colombia', 'sugar cane'],
+      text: 'Colombian sugarcane decaf uses ethyl acetate fermented from molasses to bind caffeine selectively. Residual sweet esters often survive roasting, giving noticeably fruitier cups than conventional decafs.' },
+    { id: 'd2', topic: 'Swiss Water osmosis', tags: ['decaf', 'swiss water'],
+      text: 'Swiss Water diffuses caffeine out using Green Coffee Extract already saturated with flavor compounds, stripping caffeine through activated carbon while preserving solubles without external solvents.' },
+    { id: 'd3', topic: 'Mountain Water process', tags: ['decaf', 'mexico'],
+      text: 'Mexico uses glacial meltwater from Pico de Orizaba in a closed-loop osmotic bath similar to Swiss Water. It yields smooth chocolate-and-nut profiles that dial well at tighter 1:1.6 to 1:1.8 ratios.' },
+    { id: 'd4', topic: 'Supercritical CO2 decaf', tags: ['decaf'],
+      text: 'Liquid CO2 pressurized above its critical point dissolves caffeine selectively without disturbing most sucrose and aromatic precursors. It is common in European blends and resists papery aging well.' },
+    { id: 'd5', topic: 'Why decaf pulls faster', tags: ['decaf'],
+      text: 'Every decaffeination process steams, swells, and re-dries green beans, fracturing internal cell structure. Roasted decaf looks darker than its drop temp and sheds extra fines, needing finer grind settings.' },
+    { id: 'd6', topic: 'EA vs. Swiss Water temp', tags: ['decaf', 'sugar cane', 'swiss water'],
+      text: 'Colombian sugarcane EA lots often tolerate Med brew temp if pulled tight around 28 to 30 g, whereas Swiss and Mountain Water lots usually taste cleanest and least woody at Low temp.' }
   ];
 
   function loadSeen() {
@@ -137,6 +241,18 @@
     } catch (e) {}
   }
 
+  const ORIGIN_KEYWORDS = [
+    'ethiopia', 'yirgacheffe', 'guji', 'sidama', 'shilicho',
+    'kenya', 'guatemala', 'antigua', 'huehuetenango',
+    'colombia', 'huila', 'narino', 'nariño', 'cauca',
+    'peru', 'uganda', 'brazil', 'costa rica', 'panama',
+    'rwanda', 'sumatra', 'yemen', 'burundi', 'el salvador',
+    'honduras', 'mexico', 'chiapas',
+    'washed', 'natural', 'honey', 'blend', 'anaerobic',
+    'bourbon', 'gesha', 'geisha', 'pacamara',
+    'sugar cane', 'sugarcane', 'swiss water'
+  ];
+
   function beanTags(bean) {
     const tags = new Set();
     if (!bean) return tags;
@@ -144,6 +260,25 @@
     if (bean.frozen) tags.add('frozen');
     if (String(bean.roast || '').toLowerCase() === 'light') tags.add('light');
     if (String(bean.roast || '').toLowerCase() === 'dark') tags.add('dark');
+    if (String(bean.density || '').toLowerCase() === 'high-alt') tags.add('high-alt');
+    if (bean.process) tags.add(String(bean.process).toLowerCase());
+
+    const hay = [bean.name, bean.subtitle, bean.process, bean.density, bean.notes]
+      .filter(Boolean)
+      .join(' ')
+      .toLowerCase();
+    ORIGIN_KEYWORDS.forEach(kw => {
+      if (hay.includes(kw)) {
+        if (kw === 'shilicho' || kw === 'yirgacheffe' || kw === 'guji' || kw === 'sidama') tags.add('ethiopia');
+        else if (kw === 'antigua' || kw === 'huehuetenango') tags.add('guatemala');
+        else if (kw === 'huila' || kw === 'narino' || kw === 'nariño' || kw === 'cauca') tags.add('colombia');
+        else if (kw === 'chiapas') tags.add('mexico');
+        else if (kw === 'geisha') tags.add('gesha');
+        else if (kw === 'sugarcane') tags.add('sugar cane');
+        else tags.add(kw);
+      }
+    });
+
     const ls = bean.lastShot;
     if (ls) {
       if (ls.tasteLevel <= 2) tags.add('sour');
@@ -166,7 +301,7 @@
 
     const wanted = beanTags(bean);
     const matched = pool.filter(t => t.tags.some(tag => wanted.has(tag)));
-    const source = (matched.length > 0 && Math.random() < 0.65) ? matched : pool;
+    const source = (matched.length > 0 && Math.random() < 0.5) ? matched : pool;
     const chosen = source[Math.floor(Math.random() * source.length)] || TIPS_BANK[0];
 
     if (advanceSeen) {
@@ -177,21 +312,56 @@
     return chosen;
   }
 
+  function tipCategory(tip) {
+    const id = String((tip && tip.id) || '');
+    const ch = id.charAt(0).toLowerCase();
+    if (ch === 'o') return 'Origin';
+    if (ch === 'v') return 'Varietal';
+    if (ch === 'r') return 'Process';
+    if (ch === 'd') return 'Decaf';
+    return 'Dial-in';
+  }
+
   let activeTip = null;
+  let activeTipBeanId = null;
+  let tipHistory = [];
 
   function currentTipForBean(bean) {
-    if (!activeTip) activeTip = selectTip(bean, null, true);
+    const nextBeanId = bean ? bean.id : null;
+    if (!activeTip || (nextBeanId && activeTipBeanId && nextBeanId !== activeTipBeanId)) {
+      if (activeTip) tipHistory.push(activeTip);
+      if (tipHistory.length > 30) tipHistory.shift();
+      activeTip = selectTip(bean, activeTip ? activeTip.id : null, true);
+      activeTipBeanId = nextBeanId;
+    } else if (!activeTipBeanId && nextBeanId) {
+      activeTipBeanId = nextBeanId;
+    }
     return activeTip;
   }
 
   function nextTipForBean(bean) {
     const prevId = activeTip ? activeTip.id : null;
+    if (activeTip) tipHistory.push(activeTip);
+    if (tipHistory.length > 30) tipHistory.shift();
     activeTip = selectTip(bean, prevId, true);
+    activeTipBeanId = bean ? bean.id : null;
     return activeTip;
+  }
+
+  function prevTip() {
+    if (tipHistory.length === 0) return activeTip;
+    activeTip = tipHistory.pop();
+    return activeTip;
+  }
+
+  function canPrevTip() {
+    return tipHistory.length > 0;
   }
 
   function resetSeenTips() {
     activeTip = null;
+    activeTipBeanId = null;
+    tipHistory = [];
     saveSeen([]);
   }
 
@@ -199,12 +369,20 @@
     return loadSeen().length;
   }
 
+  function totalCount() {
+    return TIPS_BANK.length;
+  }
+
   global.EspressoTips = {
     TIPS_BANK,
+    tipCategory,
     currentTipForBean,
     nextTipForBean,
+    prevTip,
+    canPrevTip,
     selectTip,
     resetSeenTips,
-    seenCount
+    seenCount,
+    totalCount
   };
 })(window);

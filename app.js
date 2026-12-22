@@ -4,12 +4,15 @@
   const I = window.EspressoIcons;
   const D = window.EspressoData;
   const T = window.EspressoTips;
+  const AI = window.EspressoAI;
 
   const STORAGE_KEY = 'espresso_bar_state_v1';
   const SYNC_CONFIG_KEY = 'espresso_bar_sync_v1';
 
   let state = loadState();
   let syncConfig = loadSyncConfig();
+  let aiConfig = AI.loadConfig();
+  let aiKeyStatus = { mode: aiConfig.apiKey ? 'ok' : 'idle', text: aiConfig.apiKey ? (aiConfig.model || 'Key saved') : 'Not configured' };
   let syncStatus = { mode: syncConfig.gistId && syncConfig.token ? 'idle' : 'local', text: syncConfig.gistId ? 'Ready' : 'Local' };
 
   let screen = 'bar';
@@ -29,6 +32,41 @@
   let wakeLockRef = null;
 
   let bagDraft = createEmptyBagDraft();
+  let bagScanState = createEmptyBagScanState();
+  let aiKeyDraft = aiConfig.apiKey || '';
+  let aiKeyError = '';
+  let aiChat = { open: false, beanId: '', threadsByBean: {}, loading: false, pendingShotByBean: {}, error: '', lastFailedPrompt: '' };
+  let tipModalOpen = false;
+  const AI_STARTER_CHIPS_BEAN = ['Runs too fast', 'Tastes sour', 'Bitter / woody finish', 'Dial for milk'];
+  const AI_STARTER_CHIPS_ALL = ['Compare my active beans', 'Decaf dial-in tips', 'Which bean for milk?', 'Why do thawed beans speed up?'];
+
+  function createEmptyBagScanState() {
+    return {
+      photos: [null, null],
+      scanning: false,
+      compressingSlot: -1,
+      scanned: false,
+      roastDateMissing: false,
+      error: '',
+      tastingNotes: '',
+      rationale: '',
+      scanToken: 0
+    };
+  }
+
+  function aiThreadKey(beanId) {
+    return beanId || '__all__';
+  }
+
+  function getAiMessages(beanId) {
+    const k = aiThreadKey(beanId);
+    if (!Array.isArray(aiChat.threadsByBean[k])) aiChat.threadsByBean[k] = [];
+    return aiChat.threadsByBean[k];
+  }
+
+  function setAiMessages(beanId, arr) {
+    aiChat.threadsByBean[aiThreadKey(beanId)] = arr;
+  }
 
   function createEmptyBagDraft() {
     const todayIso = new Date().toISOString().slice(0, 10);
@@ -47,7 +85,12 @@
       notes: '',
       overrideGrind: null,
       overrideTemp: null,
-      overrideStrength: null
+      overrideStrength: null,
+      overrideYieldMin: null,
+      overrideYieldMax: null,
+      overrideTimeMin: null,
+      overrideTimeMax: null,
+      overrideManualStop: null
     };
   }
 
@@ -80,8 +123,13 @@
     }, 1200);
   }
 
-  function encodePairingPayload(gistId, token) {
-    const json = JSON.stringify({ g: gistId, t: token });
+  function encodePairingPayload(gistId, token, includeAi) {
+    const obj = { g: gistId, t: token };
+    if (includeAi && aiConfig.apiKey) {
+      obj.k = aiConfig.apiKey;
+      if (aiConfig.model) obj.m = aiConfig.model;
+    }
+    const json = JSON.stringify(obj);
     const bytes = new TextEncoder().encode(json);
     let bin = '';
     bytes.forEach(b => { bin += String.fromCharCode(b); });
@@ -96,7 +144,12 @@
       const bytes = Uint8Array.from(bin, ch => ch.charCodeAt(0));
       const obj = JSON.parse(new TextDecoder().decode(bytes));
       if (obj && typeof obj.g === 'string' && obj.g.trim() && typeof obj.t === 'string' && obj.t.trim()) {
-        return { gistId: obj.g.trim(), token: obj.t.trim() };
+        return {
+          gistId: obj.g.trim(),
+          token: obj.t.trim(),
+          apiKey: typeof obj.k === 'string' ? obj.k.trim() : '',
+          model: typeof obj.m === 'string' ? obj.m.trim() : ''
+        };
       }
     } catch (e) {}
     return null;
@@ -111,6 +164,16 @@
       syncConfig.gistId = decoded.gistId;
       syncConfig.token = decoded.token;
       saveSyncConfig();
+      if (decoded.apiKey) {
+        aiConfig = AI.saveConfig({
+          apiKey: decoded.apiKey,
+          model: decoded.model || '',
+          fallbackModel: '',
+          availableModels: []
+        });
+        aiKeyDraft = decoded.apiKey;
+        aiKeyStatus = { mode: 'ok', text: aiConfig.model || 'Paired key' };
+      }
       history.replaceState(null, '', location.pathname + location.search);
       return true;
     } catch (e) {}
@@ -353,6 +416,9 @@
         </button>
       </div>
       <div class="topbar-nav">
+        <button class="nav-btn desktop-only ask-topbar-btn" onclick="window.__app.openAiChat()" title="Ask Barista AI">
+          ${I.uiIcon('sparkle', 14)}<span>Ask AI</span>
+        </button>
         <button class="nav-btn accent desktop-only ${screen === 'newbag' ? 'active' : ''}" onclick="window.__app.go('newbag')">
           ${I.uiIcon('plus', 14)}<span>New bag</span>
         </button>
@@ -408,7 +474,7 @@
 
     return `
       <div class="bar-layout">
-        <article class="hero-card" style="--active-slot: ${hero.slot === 3 ? '#8DB2D3' : `var(--slot-${hero.slot})`};">
+        <article class="hero-card" style="--active-slot: ${hero.slot === 3 ? 'var(--hero-slot-3)' : `var(--slot-${hero.slot})`};">
           <div style="display:flex;flex-direction:column;gap:6px;">
             <div class="hero-kicker-row">
               <span class="hero-kicker"><span class="live-dot"></span>Up next &middot; ${slotNames[hero.slot]}</span>
@@ -422,9 +488,14 @@
                   ${hero.decaf ? `<span class="decaf-stamp">Decaf</span>` : ''}
                 </div>
               </div>
-              <button class="edit-hero-btn" onclick="window.__app.editBean('${hero.id}')" title="Edit bean settings">
-                ${I.uiIcon('edit', 14)}
-              </button>
+              <div class="hero-actions">
+                <button class="ask-hero-btn" onclick="window.__app.openAiChat('${hero.id}')" title="Troubleshoot with Barista AI">
+                  ${I.uiIcon('sparkle', 13)}<span>Ask AI</span>
+                </button>
+                <button class="edit-hero-btn" onclick="window.__app.editBean('${hero.id}')" title="Edit bean settings">
+                  ${I.uiIcon('edit', 14)}
+                </button>
+              </div>
             </div>
           </div>
 
@@ -459,7 +530,9 @@
           </button>
 
           <div class="hero-tip-footer">
-            <div class="hero-tip-text"><strong>${esc(dailyTip.topic)}:</strong> ${esc(dailyTip.text)}</div>
+            <button class="hero-tip-text" type="button" onclick="window.__app.openTipModal()" title="Read full note">
+              <span class="tip-tag">${esc(T.tipCategory(dailyTip))}</span><strong>${esc(dailyTip.topic)}:</strong> ${esc(dailyTip.text)}
+            </button>
             <button class="tip-next" onclick="window.__app.nextTip()" title="Show another tip">Next &rarr;</button>
           </div>
         </article>
@@ -742,6 +815,9 @@
   function renderNewBag() {
     const est = D.estimateNewBag(bagDraft, state.beans, state.defaultDose);
     const active = activeBeans();
+    const hasPhoto = bagScanState.photos.some(Boolean);
+    const aiFilled = bagScanState.scanned;
+    const busy = bagScanState.scanning || bagScanState.compressingSlot >= 0;
     return `
       <div class="subscreen">
         <div class="sub-head">
@@ -754,25 +830,65 @@
         </div>
 
         <div class="two-col-body">
-          <div class="logger-left">
+          <div class="logger-left bag-scroll-pane">
+            <div class="bag-scan-card">
+              <div class="bag-scan-head">
+                <span class="field-label" style="display:inline-flex;align-items:center;gap:5px;">
+                  ${I.uiIcon('camera', 13)}<span>Scan coffee bag</span>
+                </span>
+                ${AI.isConfigured(aiConfig)
+                  ? `<span class="bag-scan-hint">Front + optional back</span>`
+                  : `<button class="text-link" style="font-size:11px;" onclick="window.__app.go('settings')">Add free Gemini key</button>`}
+              </div>
+              <div class="bag-scan-row">
+                ${[0, 1].map(idx => {
+                  const p = bagScanState.photos[idx];
+                  const isCompressing = bagScanState.compressingSlot === idx;
+                  if (isCompressing) {
+                    return `<div class="photo-slot compressing"><span>Compressing...</span></div>`;
+                  }
+                  if (p) {
+                    return `
+                      <div class="photo-slot filled">
+                        <img src="${p.previewUrl}" alt="${idx === 0 ? 'Front label' : 'Back label'}">
+                        <button class="photo-remove" type="button" onclick="window.__app.removeBagPhoto(${idx})" title="Remove photo" ${bagScanState.scanning ? 'disabled' : ''}>&times;</button>
+                      </div>
+                    `;
+                  }
+                  return `
+                    <label class="photo-slot${bagScanState.scanning ? ' disabled' : ''}">
+                      <input type="file" accept="image/*" style="display:none;" onchange="window.__app.pickBagPhoto(${idx}, this)" ${bagScanState.scanning ? 'disabled' : ''}>
+                      ${I.uiIcon('camera', 15)}
+                      <span>${idx === 0 ? 'Front label' : 'Back / date'}</span>
+                    </label>
+                  `;
+                }).join('')}
+                <button class="btn sm primary bag-scan-btn" onclick="window.__app.scanBagPhotos()" ${(!hasPhoto || busy) ? 'disabled' : ''}>
+                  ${I.uiIcon('sparkle', 13)}
+                  <span>${bagScanState.scanning ? 'Reading...' : (aiFilled ? 'Re-scan' : 'Scan bag')}</span>
+                </button>
+              </div>
+              ${bagScanState.error ? `<div class="bag-scan-error">${esc(bagScanState.error)}</div>` : ''}
+            </div>
+
             <div class="form-grid">
-              <div class="field">
+              <div class="field${aiFilled ? ' ai-filled' : ''}">
                 <label>Bean name</label>
                 <input placeholder="e.g. Boreal - Ethiopia" value="${esc(bagDraft.name)}" oninput="window.__app.setBag('name', this.value)">
               </div>
-              <div class="field">
+              <div class="field${aiFilled ? ' ai-filled' : ''}">
                 <label>Origin / note</label>
                 <input placeholder="e.g. Washed Light" value="${esc(bagDraft.subtitle)}" oninput="window.__app.setBag('subtitle', this.value)">
               </div>
-              <div class="field full">
+              <div class="field full${aiFilled ? ' ai-filled' : ''}">
                 <label>Roast and type</label>
                 <div class="pill-row">
                   ${D.ROASTS.map(r => `<button class="pill-opt ${bagDraft.roast === r ? 'on' : ''}" onclick="window.__app.setBag('roast', '${r}')">${r}</button>`).join('')}
                   <button class="pill-opt ${bagDraft.decaf ? 'on' : ''}" onclick="window.__app.setBag('decaf', ${!bagDraft.decaf})">Decaf</button>
                 </div>
               </div>
-              <div class="field">
-                <label>Roast date</label>
+              <div class="field${aiFilled && !bagScanState.roastDateMissing ? ' ai-filled' : ''}">
+                <label>Roast date${bagScanState.roastDateMissing ? ' (verify)' : ''}</label>
                 <input type="date" value="${esc(bagDraft.roastDate)}" onchange="window.__app.setBag('roastDate', this.value)">
               </div>
               <div class="field">
@@ -794,6 +910,10 @@
                   ${active.map(a => `<option value="${a.slot}" ${bagDraft.targetSlot === a.slot ? 'selected' : ''}>Slot ${a.slot} (replaces ${esc(a.name)})</option>`).join('')}
                   <option value="0" ${bagDraft.targetSlot === 0 ? 'selected' : ''}>Save to shelf</option>
                 </select>
+              </div>
+              <div class="field full${aiFilled && bagDraft.notes ? ' ai-filled' : ''}">
+                <label>Notes &amp; dial-in tip</label>
+                <input placeholder="Tasting notes or dial-in reminder" value="${esc(bagDraft.notes)}" oninput="window.__app.setBag('notes', this.value)">
               </div>
             </div>
 
@@ -819,12 +939,12 @@
             ` : ''}
           </div>
 
-          <div class="newbag-preview-card">
-            <div style="display:flex;justify-content:space-between;align-items:center;">
-              <span class="hero-kicker" style="color:var(--dial-active);">${est.isCustom ? 'Custom first pull' : 'Suggested first pull'}</span>
+          <div class="newbag-preview-card bag-scroll-pane">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
+              <span class="hero-kicker" style="color:var(--dial-active);">${aiFilled ? 'AI-calibrated start' : (est.isCustom ? 'Custom first pull' : 'Suggested first pull')}</span>
               <span class="mono num" style="font-size:10.5px;color:var(--hero-slate);">${est.age} d effective</span>
             </div>
-            <div style="display:flex;align-items:center;gap:18px;flex-wrap:wrap;">
+            <div style="display:flex;align-items:center;gap:16px;flex-wrap:wrap;">
               <div class="radial-dial-wrap">
                 ${I.radialDialSvg(est.grind, null)}
                 <span class="dial-micro">DIAL</span>
@@ -832,22 +952,26 @@
               </div>
               <div class="hero-spec-stack">
                 <div class="stepper-ctrl">
-                  <button class="step-btn" style="background:#2A231D;border-color:#46382C;color:#F7F1E6;" onclick="window.__app.overrideBagGrind(${est.grind - 1})">&minus;</button>
-                  <button class="step-btn" style="background:#2A231D;border-color:#46382C;color:#F7F1E6;" onclick="window.__app.overrideBagGrind(${est.grind + 1})">+</button>
+                  <button class="step-btn hero-step-btn" onclick="window.__app.overrideBagGrind(${est.grind - 1})">&minus;</button>
+                  <button class="step-btn hero-step-btn" onclick="window.__app.overrideBagGrind(${est.grind + 1})">+</button>
                 </div>
                 <button style="border:none;background:transparent;padding:0;cursor:pointer;width:fit-content;" onclick="window.__app.cycleBagTemp('${est.temp}')">${tempPillHtml(est.temp, 'compact')}</button>
                 <button class="strength-pill" style="cursor:pointer;" onclick="window.__app.cycleBagStrength(${est.strength})">${I.strengthBars(est.strength, true, 13)}</button>
-                <span class="mono num" style="font-size:11.5px;color:var(--hero-slate);">${est.dose.toFixed(0)} g &rarr; ${est.targetYieldMin}-${est.targetYieldMax} g</span>
+                <span class="mono num" style="font-size:11.5px;color:var(--hero-slate);">${est.dose.toFixed(0)} g &rarr; ${est.targetYieldMin}-${est.targetYieldMax} g &middot; ${est.targetTimeMin}-${est.targetTimeMax} s</span>
+                <span class="mono" style="font-size:10px;color:var(--hero-muted);">${est.manualStop ? 'Manual stop on scale' : 'Auto stop'}</span>
               </div>
             </div>
 
-            <div style="font-size:11.5px;color:var(--hero-slate);line-height:1.4;">
-              ${est.isCustom
-                ? `Custom starting point set. <button class="text-link" style="color:var(--dial-active);" onclick="window.__app.resetBagOverride()">Reset to estimate</button>`
+            <div class="bag-preview-notes">
+              ${bagScanState.tastingNotes ? `<div style="margin-bottom:4px;color:var(--hero-ink);"><strong>Notes:</strong> ${esc(bagScanState.tastingNotes)}</div>` : ''}
+              ${bagScanState.rationale ? `<div style="margin-bottom:4px;">${esc(bagScanState.rationale)}</div>` : ''}
+              ${bagScanState.roastDateMissing ? `<div style="margin-bottom:4px;color:var(--dial-active);">No roast date visible on label. Confirm roast date and Fresh/Thawed status before saving.</div>` : ''}
+              ${est.isCustom || aiFilled
+                ? `Custom start set. <button class="text-link" style="color:var(--dial-active);" onclick="window.__app.resetBagOverride()">Reset to estimate</button>`
                 : `Basis: ${esc(est.notes.join(', '))}.`}
             </div>
 
-            <button class="btn primary full" onclick="window.__app.saveNewBag()">Add bag</button>
+            <button class="btn primary full" onclick="window.__app.saveNewBag()" ${bagScanState.scanning ? 'disabled' : ''}>Add bag</button>
           </div>
         </div>
       </div>
@@ -908,7 +1032,7 @@
             <button class="back-btn" onclick="window.__app.go('bar')">${I.uiIcon('chevronLeft', 15)}<span>Bar</span></button>
             <span class="sub-title">History</span>
           </div>
-          <select style="height:26px;border-radius:7px;border:1px solid var(--hairline);background:var(--bg-tint);padding:0 8px;font-size:11.5px;" onchange="window.__app.setHistoryFilter(this.value)">
+          <select style="height:26px;border-radius:7px;border:1px solid var(--border);background:var(--card-tint);padding:0 8px;font-size:11.5px;" onchange="window.__app.setHistoryFilter(this.value)">
             <option value="all" ${historyFilter === 'all' ? 'selected' : ''}>All coffees (${state.shots.length})</option>
             ${state.beans.map(b => `<option value="${b.id}" ${historyFilter === b.id ? 'selected' : ''}>${esc(b.name)}</option>`).join('')}
           </select>
@@ -942,6 +1066,9 @@
   }
 
   function renderSettings() {
+    const autoLabel = aiConfig.model
+      ? `Auto (currently ${aiConfig.model})`
+      : 'Auto (best Flash)';
     return `
       <div class="subscreen">
         <div class="sub-head">
@@ -953,6 +1080,41 @@
         </div>
         <div class="two-col-body">
           <div class="logger-left" style="overflow-y:auto;">
+            <div class="setting-card">
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+                <span class="field-label" style="display:inline-flex;align-items:center;gap:5px;">
+                  ${I.uiIcon('sparkle', 13)}<span>AI Barista (Gemini Free API)</span>
+                </span>
+                <span class="ai-status-badge ${esc(aiKeyStatus.mode)}">${esc(aiKeyStatus.text)}</span>
+              </div>
+              <p style="font-size:11.5px;color:var(--slate);line-height:1.4;">
+                Free tier needs no credit card:
+                <a class="text-link" href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer">AI Studio</a>
+                &rarr; Sign in &rarr; Create API key &rarr; Paste below.
+              </p>
+              <div class="field">
+                <label>Gemini API Key</label>
+                <input id="aiApiKey" type="password" placeholder="AIza... (stored locally on this device)" value="${esc(aiKeyDraft)}" oninput="window.__app.setAiKeyDraft(this.value)">
+              </div>
+              ${aiKeyError ? `<div class="ai-key-error">${esc(aiKeyError)}</div>` : ''}
+              ${aiConfig.availableModels && aiConfig.availableModels.length > 0 ? `
+                <div class="field">
+                  <label>Model${aiConfig.fallbackModel ? ` (fallback: ${esc(aiConfig.fallbackModel)})` : ''}</label>
+                  <select id="aiModelSelect" onchange="window.__app.setAiModel(this.value)">
+                    <option value="" ${!aiConfig.model ? 'selected' : ''}>${esc(autoLabel)}</option>
+                    ${aiConfig.availableModels.map(m => `<option value="${esc(m)}" ${aiConfig.model === m ? 'selected' : ''}>${esc(m)}</option>`).join('')}
+                  </select>
+                </div>
+              ` : ''}
+              <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+                <button class="btn sm primary" onclick="window.__app.testAiKey()">Save &amp; Test key</button>
+                ${aiConfig.apiKey ? `<button class="btn sm danger" onclick="window.__app.clearAiKey()">Clear key</button>` : ''}
+              </div>
+              <p style="font-size:10.5px;color:var(--muted);line-height:1.35;">
+                Photos and questions go directly to Google's Gemini API (rate limits fall back to Flash-Lite automatically).
+              </p>
+            </div>
+
             <div class="setting-card">
               <div class="field-label">Display &amp; Bar Preferences</div>
               <div class="inline-row" style="border-top:none;padding-top:0;">
@@ -974,19 +1136,6 @@
               <div class="inline-row">
                 <span style="font-size:12.5px;">Standby timeout</span>
                 <button class="toggle-chip" onclick="window.__app.cycleIdle()">${state.idleMinutes} min</button>
-              </div>
-            </div>
-
-            <div class="setting-card">
-              <div class="field-label">Shot History &amp; Backups</div>
-              <div style="display:flex;gap:8px;flex-wrap:wrap;">
-                <button class="btn sm" onclick="window.__app.openHistory('all')">${I.uiIcon('clock', 14)}<span>View history (${state.shots.length})</span></button>
-                <button class="btn sm primary" onclick="window.__app.exportJson()">${I.uiIcon('download', 14)}<span>Export JSON</span></button>
-                <label class="btn sm" style="cursor:pointer;">
-                  ${I.uiIcon('upload', 14)}<span>Import JSON</span>
-                  <input type="file" accept=".json" style="display:none;" onchange="window.__app.importJson(this)">
-                </label>
-                <button class="btn sm danger" onclick="window.__app.resetSeed()">Reset defaults</button>
               </div>
             </div>
           </div>
@@ -1013,9 +1162,28 @@
                 <button class="btn sm" onclick="window.__app.syncNow()">${I.uiIcon('sync', 13)}<span>Sync now</span></button>
                 ${syncConfig.gistId && syncConfig.token ? `<button class="btn sm" onclick="window.__app.copyPairingLink()">Copy pairing link</button>` : ''}
               </div>
+              ${syncConfig.gistId && syncConfig.token && aiConfig.apiKey ? `
+                <label class="pair-ai-toggle">
+                  <input id="pairIncludeAi" type="checkbox">
+                  <span>Include Gemini key (opt-in; treat link like a password)</span>
+                </label>
+              ` : ''}
               <p style="font-size:11px;color:var(--muted);line-height:1.35;">
                 Tip: After saving on Desktop, click <strong>Copy pairing link</strong> to pair your iPhone 17 or LG G6 in one tap (the URL hash clears immediately after saving locally).
               </p>
+            </div>
+
+            <div class="setting-card">
+              <div class="field-label">Shot History &amp; Backups</div>
+              <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                <button class="btn sm" onclick="window.__app.openHistory('all')">${I.uiIcon('clock', 14)}<span>View history (${state.shots.length})</span></button>
+                <button class="btn sm primary" onclick="window.__app.exportJson()">${I.uiIcon('download', 14)}<span>Export JSON</span></button>
+                <label class="btn sm" style="cursor:pointer;">
+                  ${I.uiIcon('upload', 14)}<span>Import JSON</span>
+                  <input type="file" accept=".json" style="display:none;" onchange="window.__app.importJson(this)">
+                </label>
+                <button class="btn sm danger" onclick="window.__app.resetSeed()">Reset defaults</button>
+              </div>
             </div>
           </div>
         </div>
@@ -1069,9 +1237,196 @@
   }
 
   function closeModal() {
+    aiChat.open = false;
+    tipModalOpen = false;
     const layer = document.getElementById('modalLayer');
     layer.classList.add('hidden');
     layer.innerHTML = '';
+  }
+
+  function formatInlineMd(text) {
+    return esc(text || '')
+      .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
+      .replace(/`([^`]+)`/g, '<code class="ai-code">$1</code>');
+  }
+
+  function formatAiText(raw) {
+    const lines = String(raw || '').split('\n');
+    let html = '';
+    let inList = false;
+    for (let i = 0; i < lines.length; i++) {
+      const line = lines[i].trim();
+      const bullet = line.match(/^[-*]\s+(.*)$/);
+      if (bullet) {
+        if (!inList) { html += '<ul class="ai-ul">'; inList = true; }
+        html += `<li>${formatInlineMd(bullet[1])}</li>`;
+      } else {
+        if (inList) { html += '</ul>'; inList = false; }
+        if (line.length > 0) {
+          html += (html && !html.endsWith('</ul>') ? '<br>' : '') + formatInlineMd(line);
+        }
+      }
+    }
+    if (inList) html += '</ul>';
+    return html;
+  }
+
+  function renderTipModal() {
+    const hero = todBean();
+    const tip = T.currentTipForBean(hero);
+    const cat = T.tipCategory(tip);
+    const seen = T.seenCount();
+    const total = T.totalCount();
+    tipModalOpen = true;
+    showModal(`
+      <div class="modal-card tip-reader-modal">
+        <div class="modal-head">
+          <div style="display:flex;align-items:center;gap:8px;">
+            ${I.tipIcon(16)}
+            <span class="tip-tag">${esc(cat)}</span>
+            <span class="mono num" style="font-size:10.5px;color:var(--muted);">${seen}/${total} seen</span>
+          </div>
+          <button class="btn sm" onclick="window.__app.closeModal()">Close</button>
+        </div>
+        <div class="tip-reader-body">
+          <div class="tip-reader-topic">${esc(tip.topic)}</div>
+          <p class="tip-reader-text">${esc(tip.text)}</p>
+        </div>
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+          <div style="display:flex;gap:6px;">
+            <button class="btn sm" onclick="window.__app.prevTipModal()" ${T.canPrevTip() ? '' : 'disabled'}>&larr; Prev</button>
+            <button class="btn sm" onclick="window.__app.nextTipModal()">Next &rarr;</button>
+          </div>
+          <button class="btn sm primary" onclick="window.__app.askAiAboutTip()">${I.uiIcon('sparkle', 13)}<span>Ask AI about this</span></button>
+        </div>
+      </div>
+    `);
+  }
+
+  function renderAiChatModal() {
+    if (!aiChat.open) return;
+    const activeKey = aiThreadKey(aiChat.beanId);
+    const bean = aiChat.beanId ? findBean(aiChat.beanId) : null;
+    const messages = getAiMessages(aiChat.beanId);
+    const configured = AI.isConfigured(aiConfig);
+    const pending = aiChat.pendingShotByBean[activeKey] || null;
+    const starters = bean ? AI_STARTER_CHIPS_BEAN : AI_STARTER_CHIPS_ALL;
+
+    const msgsHtml = messages.map((m, idx) => {
+      if (m.role === 'user') {
+        return `<div class="ai-msg user"><div class="ai-bubble">${formatAiText(m.text)}</div></div>`;
+      }
+      const targetBean = m.beanId ? findBean(m.beanId) : null;
+      const chips = (targetBean && m.suggestion) ? suggestionDiffChips(targetBean, m.suggestion) : [];
+      const showApply = targetBean && m.suggestion && (chips.length > 0 || m.suggestion.noteAppend || m.applied);
+      const sugCard = showApply ? `
+        <div class="ai-suggestion-card">
+          <div class="ai-sug-meta">
+            ${chips.length > 0 ? chips.map(c => `<span class="diff-chip">${esc(c)}</span>`).join('') : `<span class="diff-chip">${esc(m.suggestion.summary || 'Recipe updated')}</span>`}
+          </div>
+          ${m.suggestion.noteAppend ? `<div class="ai-sug-note">${esc(m.suggestion.noteAppend)}</div>` : ''}
+          <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
+            <button class="btn sm ${m.applied ? '' : 'primary'}" onclick="window.__app.applyAiSuggestion(${idx})" ${m.applied ? 'disabled' : ''}>
+              ${m.applied ? 'Applied' : `Apply to ${esc(targetBean.name)}`}
+            </button>
+            ${m.applied && m.prevValues ? `<button class="btn sm" onclick="window.__app.undoAiSuggestion(${idx})">Undo</button>` : ''}
+          </div>
+        </div>
+      ` : '';
+      return `
+        <div class="ai-msg assistant">
+          <div class="ai-bubble">${formatAiText(m.text)}</div>
+          ${sugCard}
+        </div>
+      `;
+    }).join('');
+
+    const pendingTaste = pending ? ((D.TASTE_LEVELS.find(x => x.id === pending.tasteLevel) || {}).short || 'Balanced') : '';
+    const pendingTags = pending && Array.isArray(pending.tags) && pending.tags.length > 0 ? `, ${pending.tags.join('/')}` : '';
+
+    showModal(`
+      <div class="modal-card ai-chat-modal">
+        <div class="modal-head ai-chat-head">
+          <div style="display:flex;align-items:center;gap:8px;min-width:0;flex:1;">
+            <span class="ai-badge-ico">${I.uiIcon('sparkle', 14)}</span>
+            <select id="aiBeanSelect" class="ai-bean-select" onchange="window.__app.setAiChatBean(this.value)">
+              <option value="" ${!aiChat.beanId ? 'selected' : ''}>General / all beans</option>
+              ${state.beans.map(b => `<option value="${b.id}" ${aiChat.beanId === b.id ? 'selected' : ''}>${esc(b.name)}</option>`).join('')}
+            </select>
+          </div>
+          <div style="display:flex;gap:5px;flex-shrink:0;">
+            ${messages.length > 0 ? `<button class="btn sm" onclick="window.__app.clearAiChat()">Clear</button>` : ''}
+            <button class="btn sm" onclick="window.__app.closeModal()">Close</button>
+          </div>
+        </div>
+
+        ${pending && bean ? `
+          <div class="ai-context-bar num">
+            Saved pull: Dial ${pending.grind}, ${esc(pending.temp)}, ${pending.yieldG} g in ${pending.timeS} s (${esc(pendingTaste)}, ${pending.verdict}/5${esc(pendingTags)})
+          </div>
+        ` : ''}
+
+        ${!configured ? `
+          <div class="ai-setup-box">
+            <div style="font-size:13px;font-weight:600;color:var(--ink);">Add a free Gemini API key to chat</div>
+            <p style="font-size:12px;color:var(--slate);line-height:1.4;">
+              Zero cost, no credit card required. Paste your key from Google AI Studio inside Settings &amp; Sync.
+            </p>
+            <button class="btn sm primary" onclick="window.__app.closeModal(); window.__app.go('settings');">Open Settings &amp; Sync</button>
+          </div>
+        ` : `
+          <div class="ai-thread" id="aiThread">
+            ${messages.length === 0 ? `
+              <div class="ai-empty-hint">
+                ${bean ? `Ask about dialing in <strong>${esc(bean.name)}</strong>, switching strength ratios, or diagnosing flow.` : 'Ask about any coffee in your lineup, bean origins, or ES501 dial-in tweaks.'}
+              </div>
+              <div class="ai-chips">
+                ${starters.map(c => `<button class="tag-chip" onclick="window.__app.sendAiQuick('${esc(c)}')">${esc(c)}</button>`).join('')}
+              </div>
+            ` : msgsHtml}
+            ${aiChat.loading ? `<div class="ai-msg assistant"><div class="ai-bubble muted">Thinking...</div></div>` : ''}
+            ${aiChat.error ? `
+              <div class="ai-error-bar">
+                <span>${esc(aiChat.error)}</span>
+                ${aiChat.lastFailedPrompt ? `<button class="btn sm" onclick="window.__app.retryAiMessage()">Retry</button>` : ''}
+              </div>
+            ` : ''}
+          </div>
+          <div class="ai-input-row">
+            <input id="aiChatInput" type="text" placeholder="Ask about grind, taste, flow, milk..." onkeydown="if(event.key==='Enter'){event.preventDefault();window.__app.sendAiMessage();}" ${aiChat.loading ? 'disabled' : ''}>
+            <button class="btn sm primary ai-send-btn" onclick="window.__app.sendAiMessage()" ${aiChat.loading ? 'disabled' : ''} aria-label="Send">
+              ${I.uiIcon('send', 14)}
+            </button>
+          </div>
+        `}
+      </div>
+    `);
+
+    const thread = document.getElementById('aiThread');
+    if (thread) thread.scrollTop = thread.scrollHeight;
+    const isFinePointer = window.matchMedia && window.matchMedia('(pointer: fine)').matches;
+    if (configured && !aiChat.loading && isFinePointer) {
+      const inp = document.getElementById('aiChatInput');
+      if (inp) inp.focus({ preventScroll: true });
+    }
+  }
+
+  function openAiChat(beanId, pendingShotObj, prefillPrompt) {
+    const fallbackHero = todBean();
+    const targetId = beanId !== undefined ? beanId : (fallbackHero ? fallbackHero.id : '');
+    const key = aiThreadKey(targetId);
+    aiChat.beanId = targetId;
+    if (pendingShotObj) {
+      aiChat.pendingShotByBean[key] = pendingShotObj;
+    }
+    aiChat.error = '';
+    aiChat.lastFailedPrompt = '';
+    aiChat.open = true;
+    tipModalOpen = false;
+    renderAiChatModal();
+    if (prefillPrompt && AI.isConfigured(aiConfig)) {
+      window.__app.sendAiMessage(prefillPrompt);
+    }
   }
 
   function openEditBean(beanId) {
@@ -1135,9 +1490,9 @@
           </div>
         </div>
         ${shelf.length > 0 && b.slot > 0 ? `
-          <div style="display:flex;gap:8px;align-items:center;padding-top:8px;border-top:1px solid var(--hairline);">
+          <div style="display:flex;gap:8px;align-items:center;padding-top:8px;border-top:1px solid var(--border);">
             <span style="font-size:11.5px;color:var(--slate);white-space:nowrap;">Swap with shelf:</span>
-            <select id="swapTargetId" style="flex:1;height:32px;border-radius:8px;border:1px solid var(--hairline);background:var(--bg-tint);padding:0 8px;font-size:12px;">${swapOpts}</select>
+            <select id="swapTargetId" style="flex:1;height:32px;border-radius:8px;border:1px solid var(--border);background:var(--card-tint);padding:0 8px;font-size:12px;">${swapOpts}</select>
             <button class="btn sm" onclick="window.__app.swapSlot('${b.id}')">${I.uiIcon('swap', 13)}<span>Swap</span></button>
           </div>
         ` : ''}
@@ -1193,7 +1548,10 @@
   }
 
   function render() {
-    document.documentElement.setAttribute('data-theme', state.theme || 'light');
+    const theme = state.theme || 'light';
+    document.documentElement.setAttribute('data-theme', theme);
+    const metaTheme = document.querySelector('meta[name="theme-color"]');
+    if (metaTheme) metaTheme.setAttribute('content', theme === 'dark' ? '#171310' : '#F4EDE2');
     renderTopbar();
 
     const standby = document.getElementById('standbyOverlay');
@@ -1229,6 +1587,24 @@
       const hero = todBean();
       T.nextTipForBean(hero);
       render();
+    },
+    openTipModal: renderTipModal,
+    prevTipModal() {
+      T.prevTip();
+      render();
+      renderTipModal();
+    },
+    nextTipModal() {
+      const hero = todBean();
+      T.nextTipForBean(hero);
+      render();
+      renderTipModal();
+    },
+    askAiAboutTip() {
+      const hero = todBean();
+      const tip = T.currentTipForBean(hero);
+      const q = `Tell me more about "${tip.topic}" and how it applies to dialing in my espresso on the ES501.`;
+      openAiChat(hero ? hero.id : '', null, q);
     },
     openHistory(filterId) {
       historyFilter = filterId || 'all';
@@ -1287,7 +1663,7 @@
                 <div style="font-size:15.5px;font-weight:600;">${esc(bean.name)}</div>
               </div>
             </div>
-            <span style="font-size:12px;font-weight:600;color:var(--cobalt);">${esc(tShort)}, ${shot.verdict}/5</span>
+            <span style="font-size:12px;font-weight:600;color:var(--accent);">${esc(tShort)}, ${shot.verdict}/5</span>
           </div>
           <div class="coach-box">
             <div class="coach-action">${esc(res.action)}</div>
@@ -1299,38 +1675,17 @@
               ${tempPillHtml(res.nextTemp, 'compact')}
               <span>${D.strengthLabel(res.nextStrength)}</span>
             </div>
-            <button class="btn primary" onclick="window.__app.applyCoach()">Apply</button>
+            <div style="display:flex;gap:8px;align-items:center;">
+              <button class="btn sm" onclick="window.__app.openAiFromCoach()">${I.uiIcon('sparkle', 13)}<span>Ask AI</span></button>
+              <button class="btn primary" onclick="window.__app.applyCoach()">Apply</button>
+            </div>
           </div>
         </div>
       `);
     },
     applyCoach() {
       if (!pendingCoach) return;
-      const p = pendingCoach;
-      const b = findBean(p.beanId);
-      if (b) {
-        b.grind = p.res.nextGrind;
-        b.temp = p.res.nextTemp;
-        b.strength = p.res.nextStrength;
-        b.manualStop = p.res.nextManualStop;
-        b.targetYieldMin = p.res.nextYieldMin;
-        b.targetYieldMax = p.res.nextYieldMax;
-        b.dose = p.shot.dose;
-        b.coachCue = p.res.action;
-        b.lastShot = { ...p.shot, at: new Date().toISOString().slice(0, 10) };
-        b.updatedAt = new Date().toISOString();
-      }
-      state.lastPulledBeanId = p.beanId;
-      state.shots.unshift({
-        id: 's_' + Date.now(),
-        beanId: p.beanId,
-        beanName: b ? b.name : '',
-        ...p.shot,
-        at: new Date().toISOString().slice(0, 10),
-        advice: p.res.action
-      });
-      pendingCoach = null;
-      saveState();
+      persistPendingCoach(true);
       closeModal();
       screen = 'bar';
       render();
@@ -1388,7 +1743,7 @@
     },
     setBag(k, v) {
       bagDraft[k] = v;
-      if (k !== 'name' && k !== 'subtitle') render();
+      if (k !== 'name' && k !== 'subtitle' && k !== 'notes') render();
     },
     toggleBagMore() { showBagMore = !showBagMore; render(); },
     overrideBagGrind(v) { bagDraft.overrideGrind = D.clamp(v, 1, 25); render(); },
@@ -1405,9 +1760,96 @@
       bagDraft.overrideGrind = null;
       bagDraft.overrideTemp = null;
       bagDraft.overrideStrength = null;
+      bagDraft.overrideYieldMin = null;
+      bagDraft.overrideYieldMax = null;
+      bagDraft.overrideTimeMin = null;
+      bagDraft.overrideTimeMax = null;
+      bagDraft.overrideManualStop = null;
+      if (bagScanState.scanned) {
+        bagDraft.notes = '';
+      }
+      bagScanState.scanned = false;
+      bagScanState.roastDateMissing = false;
+      bagScanState.tastingNotes = '';
+      bagScanState.rationale = '';
       render();
     },
+    async pickBagPhoto(idx, input) {
+      const file = input && input.files && input.files[0];
+      if (!file || bagScanState.scanning) return;
+      bagScanState.error = '';
+      bagScanState.compressingSlot = idx;
+      render();
+      try {
+        const compressed = await AI.compressImageFile(file, 1280, 0.82);
+        bagScanState.photos[idx] = compressed;
+      } catch (err) {
+        bagScanState.error = err && err.message ? err.message : 'Could not load image.';
+      } finally {
+        bagScanState.compressingSlot = -1;
+        render();
+      }
+    },
+    removeBagPhoto(idx) {
+      if (bagScanState.scanning) return;
+      bagScanState.photos[idx] = null;
+      bagScanState.error = '';
+      render();
+    },
+    async scanBagPhotos() {
+      const photos = bagScanState.photos.filter(Boolean);
+      if (photos.length === 0 || bagScanState.scanning) return;
+      if (!AI.isConfigured(aiConfig)) {
+        bagScanState.error = 'Add a free Gemini API key in Settings & Sync first.';
+        render();
+        return;
+      }
+      const token = ++bagScanState.scanToken;
+      bagScanState.scanning = true;
+      bagScanState.error = '';
+      render();
+      try {
+        const result = await AI.scanCoffeeBag(aiConfig, photos, state.beans, state.defaultDose);
+        if (token !== bagScanState.scanToken) return;
+        aiConfig = AI.loadConfig();
+        const b = result.bag;
+        if (b.name) bagDraft.name = b.name;
+        if (b.subtitle) bagDraft.subtitle = b.subtitle;
+        bagDraft.roast = b.roast;
+        bagDraft.decaf = b.decaf;
+        bagDraft.process = b.process;
+        bagDraft.density = b.density;
+        if (b.roastDate) {
+          bagDraft.roastDate = b.roastDate;
+          bagScanState.roastDateMissing = false;
+        } else {
+          bagScanState.roastDateMissing = true;
+        }
+        bagDraft.notes = b.notes || '';
+        bagDraft.overrideGrind = b.grind;
+        bagDraft.overrideTemp = b.temp;
+        bagDraft.overrideStrength = b.strength;
+        bagDraft.overrideYieldMin = b.targetYieldMin;
+        bagDraft.overrideYieldMax = b.targetYieldMax;
+        bagDraft.overrideTimeMin = b.targetTimeMin;
+        bagDraft.overrideTimeMax = b.targetTimeMax;
+        bagDraft.overrideManualStop = b.manualStop;
+        bagScanState.scanned = true;
+        bagScanState.tastingNotes = b.tastingNotes || '';
+        bagScanState.rationale = b.rationale || '';
+        showToast(`Bag read via ${result.modelUsed}`);
+      } catch (err) {
+        if (token !== bagScanState.scanToken) return;
+        bagScanState.error = err && err.message ? err.message : 'Scan failed. Try again.';
+      } finally {
+        if (token === bagScanState.scanToken) {
+          bagScanState.scanning = false;
+          render();
+        }
+      }
+    },
     saveNewBag() {
+      if (bagScanState.scanning) return;
       const name = (bagDraft.name || '').trim() || `New ${bagDraft.roast} bag`;
       const est = D.estimateNewBag(bagDraft, state.beans, state.defaultDose);
       const targetSlot = bagDraft.targetSlot;
@@ -1438,16 +1880,183 @@
         manualStop: est.manualStop,
         targetTimeMin: est.targetTimeMin,
         targetTimeMax: est.targetTimeMax,
-        notes: bagDraft.notes || '',
-        coachCue: est.isCustom ? 'Custom starting point' : `Estimated from ${est.notes[0]}`,
+        notes: (bagDraft.notes || '').trim(),
+        coachCue: est.isCustom || bagScanState.scanned ? (bagScanState.rationale || 'Custom starting point') : `Estimated from ${est.notes[0]}`,
         lastShot: null,
         updatedAt: nowIso
       });
       saveState();
       bagDraft = createEmptyBagDraft();
+      bagScanState = createEmptyBagScanState();
       screen = targetSlot > 0 ? 'bar' : 'shelf';
       render();
       showToast(`Added ${name}`);
+    },
+    openAiChat,
+    openAiFromCoach() {
+      if (!pendingCoach) {
+        openAiChat();
+        return;
+      }
+      const beanId = pendingCoach.beanId;
+      const shotCopy = { ...pendingCoach.shot };
+      persistPendingCoach(false);
+      screen = 'bar';
+      render();
+      showToast('Shot saved - opening Barista AI');
+      openAiChat(beanId, shotCopy);
+    },
+    setAiChatBean(beanId) {
+      aiChat.beanId = beanId || '';
+      aiChat.error = '';
+      aiChat.lastFailedPrompt = '';
+      renderAiChatModal();
+    },
+    clearAiChat() {
+      setAiMessages(aiChat.beanId, []);
+      aiChat.error = '';
+      aiChat.lastFailedPrompt = '';
+      renderAiChatModal();
+    },
+    sendAiQuick(text) {
+      const inp = document.getElementById('aiChatInput');
+      if (inp) inp.value = text;
+      window.__app.sendAiMessage(text);
+    },
+    retryAiMessage() {
+      if (!aiChat.lastFailedPrompt || aiChat.loading) return;
+      const retryText = aiChat.lastFailedPrompt;
+      aiChat.lastFailedPrompt = '';
+      window.__app.sendAiMessage(retryText);
+    },
+    async sendAiMessage(overrideText) {
+      if (aiChat.loading) return;
+      const inp = document.getElementById('aiChatInput');
+      const msg = String(overrideText != null ? overrideText : (inp ? inp.value : '')).trim();
+      if (!msg) return;
+      if (inp) inp.value = '';
+      const activeBeanId = aiChat.beanId;
+      const activeKey = aiThreadKey(activeBeanId);
+      const thread = getAiMessages(activeBeanId);
+      const historyBefore = thread.slice();
+      thread.push({ role: 'user', text: msg });
+      aiChat.loading = true;
+      aiChat.error = '';
+      aiChat.lastFailedPrompt = '';
+      renderAiChatModal();
+      try {
+        const selectedBean = activeBeanId ? findBean(activeBeanId) : null;
+        const reply = await AI.askBarista(aiConfig, historyBefore, msg, {
+          selectedBean,
+          allBeans: state.beans,
+          shots: state.shots,
+          defaultDose: state.defaultDose,
+          pendingShot: aiChat.pendingShotByBean[activeKey] || null
+        });
+        aiConfig = AI.loadConfig();
+        getAiMessages(activeBeanId).push({
+          role: 'assistant',
+          beanId: activeBeanId,
+          text: reply.text,
+          suggestion: reply.suggestion,
+          applied: false,
+          prevValues: null
+        });
+      } catch (err) {
+        getAiMessages(activeBeanId).pop();
+        aiChat.error = err && err.message ? err.message : 'Unable to reach Gemini API.';
+        aiChat.lastFailedPrompt = msg;
+      } finally {
+        aiChat.loading = false;
+        if (aiChat.open) renderAiChatModal();
+      }
+    },
+    applyAiSuggestion(msgIndex) {
+      const m = getAiMessages(aiChat.beanId)[msgIndex];
+      const bean = m && m.beanId ? findBean(m.beanId) : null;
+      if (!m || !m.suggestion || !bean || m.applied) return;
+      m.prevValues = {
+        grind: bean.grind,
+        temp: bean.temp,
+        strength: bean.strength,
+        targetYieldMin: bean.targetYieldMin,
+        targetYieldMax: bean.targetYieldMax,
+        targetTimeMin: bean.targetTimeMin,
+        targetTimeMax: bean.targetTimeMax,
+        manualStop: Boolean(bean.manualStop),
+        notes: bean.notes || '',
+        coachCue: bean.coachCue || ''
+      };
+      const s = m.suggestion;
+      if (s.grind != null) bean.grind = s.grind;
+      if (s.temp) bean.temp = s.temp;
+      if (s.strength != null) bean.strength = s.strength;
+      if (s.targetYieldMin != null) bean.targetYieldMin = s.targetYieldMin;
+      if (s.targetYieldMax != null) bean.targetYieldMax = s.targetYieldMax;
+      else if (s.targetYieldMin != null) bean.targetYieldMax = s.targetYieldMin;
+      if (s.targetTimeMin != null) bean.targetTimeMin = s.targetTimeMin;
+      if (s.targetTimeMax != null) bean.targetTimeMax = s.targetTimeMax;
+      else if (s.targetTimeMin != null) bean.targetTimeMax = s.targetTimeMin;
+      if (typeof s.manualStop === 'boolean') bean.manualStop = s.manualStop;
+      if (s.noteAppend) {
+        bean.notes = bean.notes ? `${bean.notes} ${s.noteAppend}` : s.noteAppend;
+      }
+      if (s.summary) bean.coachCue = s.summary;
+      bean.updatedAt = new Date().toISOString();
+      m.applied = true;
+      saveState();
+      render();
+      renderAiChatModal();
+      showToast(`Updated ${bean.name}`);
+    },
+    undoAiSuggestion(msgIndex) {
+      const m = getAiMessages(aiChat.beanId)[msgIndex];
+      const bean = m && m.beanId ? findBean(m.beanId) : null;
+      if (!m || !m.prevValues || !bean || !m.applied) return;
+      Object.assign(bean, m.prevValues);
+      bean.updatedAt = new Date().toISOString();
+      m.applied = false;
+      m.prevValues = null;
+      saveState();
+      render();
+      renderAiChatModal();
+      showToast(`Reverted ${bean.name}`);
+    },
+    setAiKeyDraft(val) {
+      aiKeyDraft = val;
+      aiKeyError = '';
+    },
+    async testAiKey() {
+      const inp = document.getElementById('aiApiKey');
+      const key = ((inp ? inp.value : aiKeyDraft) || '').trim();
+      aiKeyDraft = key;
+      aiKeyError = '';
+      aiKeyStatus = { mode: 'syncing', text: 'Testing...' };
+      render();
+      const res = await AI.testApiKey(key);
+      if (res.ok) {
+        aiConfig = res.config;
+        aiKeyDraft = res.config.apiKey;
+        aiKeyStatus = { mode: 'ok', text: res.primary };
+        showToast(`Gemini ready (${res.primary})`);
+      } else {
+        aiKeyStatus = { mode: 'error', text: 'Check key' };
+        aiKeyError = res.error || 'Gemini test failed.';
+      }
+      render();
+    },
+    setAiModel(modelId) {
+      aiConfig = AI.saveConfig({ ...aiConfig, model: modelId });
+      aiKeyStatus = { mode: 'ok', text: modelId || 'Auto Flash' };
+      render();
+    },
+    clearAiKey() {
+      aiConfig = AI.saveConfig({ apiKey: '', model: '', fallbackModel: '', availableModels: [] });
+      aiKeyDraft = '';
+      aiKeyError = '';
+      aiKeyStatus = { mode: 'idle', text: 'Not configured' };
+      render();
+      showToast('Gemini API key cleared');
     },
     setHistoryFilter(v) { historyFilter = v; render(); },
     toggleTheme() {
@@ -1478,10 +2087,12 @@
         showToast('Save Gist ID and token first');
         return;
       }
-      const payload = encodePairingPayload(syncConfig.gistId, syncConfig.token);
+      const incEl = document.getElementById('pairIncludeAi');
+      const includeAi = incEl ? Boolean(incEl.checked) : Boolean(aiConfig.apiKey);
+      const payload = encodePairingPayload(syncConfig.gistId, syncConfig.token, includeAi);
       const url = `${location.origin}${location.pathname}#pair=${payload}`;
       if (navigator.clipboard && navigator.clipboard.writeText) {
-        navigator.clipboard.writeText(url).then(() => showToast('Pairing link copied')).catch(() => prompt('Copy pairing link:', url));
+        navigator.clipboard.writeText(url).then(() => showToast(includeAi && aiConfig.apiKey ? 'Pairing link copied (with AI key)' : 'Pairing link copied')).catch(() => prompt('Copy pairing link:', url));
       } else {
         prompt('Copy pairing link:', url);
       }
@@ -1523,7 +2134,49 @@
     }
   };
 
+  function persistPendingCoach(applyRecipeUpdates) {
+    if (!pendingCoach) return;
+    const p = pendingCoach;
+    const b = findBean(p.beanId);
+    const todayIso = new Date().toISOString().slice(0, 10);
+    if (b) {
+      if (applyRecipeUpdates) {
+        b.grind = p.res.nextGrind;
+        b.temp = p.res.nextTemp;
+        b.strength = p.res.nextStrength;
+        b.manualStop = p.res.nextManualStop;
+        b.targetYieldMin = p.res.nextYieldMin;
+        b.targetYieldMax = p.res.nextYieldMax;
+        b.coachCue = p.res.action;
+      }
+      b.dose = p.shot.dose;
+      b.lastShot = { ...p.shot, at: todayIso };
+      b.updatedAt = new Date().toISOString();
+    }
+    state.lastPulledBeanId = p.beanId;
+    state.shots.unshift({
+      id: 's_' + Date.now(),
+      beanId: p.beanId,
+      beanName: b ? b.name : '',
+      ...p.shot,
+      at: todayIso,
+      advice: applyRecipeUpdates ? p.res.action : 'Saved shot for Barista AI review'
+    });
+    pendingCoach = null;
+    saveState();
+  }
+
   document.getElementById('standbyOverlay').onclick = () => window.__app.go('bar');
+
+  const modalLayerEl = document.getElementById('modalLayer');
+  modalLayerEl.addEventListener('click', (e) => {
+    if (e.target === modalLayerEl) closeModal();
+  });
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && !modalLayerEl.classList.contains('hidden')) {
+      closeModal();
+    }
+  });
 
   const paired = checkPairingHash();
   render();
