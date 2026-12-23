@@ -35,7 +35,7 @@
   let bagScanState = createEmptyBagScanState();
   let aiKeyDraft = aiConfig.apiKey || '';
   let aiKeyError = '';
-  let aiChat = { open: false, beanId: '', threadsByBean: {}, loading: false, pendingShotByBean: {}, error: '', lastFailedPrompt: '' };
+  let aiChat = { open: false, beanId: '', threadsByBean: {}, loading: false, streamingText: '', pendingShotByBean: {}, error: '', lastFailedPrompt: '' };
   let tipModalOpen = false;
   const AI_STARTER_CHIPS_BEAN = ['Runs too fast', 'Tastes sour', 'Bitter / woody finish', 'Dial for milk'];
   const AI_STARTER_CHIPS_ALL = ['Compare my active beans', 'Decaf dial-in tips', 'Which bean for milk?', 'Why do thawed beans speed up?'];
@@ -1250,6 +1250,12 @@
       .replace(/`([^`]+)`/g, '<code class="ai-code">$1</code>');
   }
 
+  function stripPartialRecipeFence(text) {
+    const s = String(text || '');
+    const idx = s.indexOf('```recipe');
+    return (idx >= 0 ? s.slice(0, idx) : s).trim();
+  }
+
   function formatAiText(raw) {
     const lines = String(raw || '').split('\n');
     let html = '';
@@ -1416,7 +1422,7 @@
                 ${starters.map(c => `<button class="tag-chip" onclick="window.__app.sendAiQuick('${esc(c)}')">${esc(c)}</button>`).join('')}
               </div>
             ` : msgsHtml}
-            ${aiChat.loading ? `<div class="ai-msg assistant"><div class="ai-bubble muted">Thinking...</div></div>` : ''}
+            ${aiChat.loading ? `<div class="ai-msg assistant"><div class="ai-bubble${aiChat.streamingText ? '' : ' muted'}" id="aiStreamBubble">${aiChat.streamingText ? formatAiText(stripPartialRecipeFence(aiChat.streamingText)) : 'Thinking...'}</div></div>` : ''}
             ${aiChat.error ? `
               <div class="ai-error-bar">
                 <span>${esc(aiChat.error)}</span>
@@ -1424,12 +1430,12 @@
               </div>
             ` : ''}
           </div>
-          <div class="ai-input-row">
-            <input id="aiChatInput" type="text" placeholder="Ask about grind, taste, flow, milk..." onkeydown="if(event.key==='Enter'){event.preventDefault();window.__app.sendAiMessage();}" ${aiChat.loading ? 'disabled' : ''}>
-            <button class="btn sm primary ai-send-btn" onclick="window.__app.sendAiMessage()" ${aiChat.loading ? 'disabled' : ''} aria-label="Send">
+          <form class="ai-input-row" onsubmit="event.preventDefault();window.__app.sendAiMessage();">
+            <input id="aiChatInput" type="text" enterkeyhint="send" autocomplete="off" placeholder="Ask about grind, taste, flow, milk..." ${aiChat.loading ? 'disabled' : ''}>
+            <button class="btn sm primary ai-send-btn" type="submit" onpointerdown="event.preventDefault()" ${aiChat.loading ? 'disabled' : ''} aria-label="Send">
               ${I.uiIcon('send', 14)}
             </button>
-          </div>
+          </form>
         `}
       </div>
     `);
@@ -1973,6 +1979,7 @@
       const historyBefore = thread.slice();
       thread.push({ role: 'user', text: msg });
       aiChat.loading = true;
+      aiChat.streamingText = '';
       aiChat.error = '';
       aiChat.lastFailedPrompt = '';
       renderAiChatModal();
@@ -1984,6 +1991,19 @@
           shots: state.shots,
           defaultDose: state.defaultDose,
           pendingShot: aiChat.pendingShotByBean[activeKey] || null
+        }, (partialText) => {
+          aiChat.streamingText = partialText;
+          if (!aiChat.open || aiChat.beanId !== activeBeanId) return;
+          const bubble = document.getElementById('aiStreamBubble');
+          if (bubble) {
+            const visible = stripPartialRecipeFence(partialText);
+            if (visible) {
+              bubble.classList.remove('muted');
+              bubble.innerHTML = formatAiText(visible);
+            }
+          }
+          const threadEl = document.getElementById('aiThread');
+          if (threadEl) threadEl.scrollTop = threadEl.scrollHeight;
         });
         aiConfig = AI.loadConfig();
         getAiMessages(activeBeanId).push({
@@ -2000,6 +2020,7 @@
         aiChat.lastFailedPrompt = msg;
       } finally {
         aiChat.loading = false;
+        aiChat.streamingText = '';
         if (aiChat.open) renderAiChatModal();
       }
     },

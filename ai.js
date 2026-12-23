@@ -256,6 +256,37 @@
     return text;
   }
 
+  function supportsZeroThinking(modelId) {
+    const id = String(modelId || '');
+    if (!/flash/i.test(id)) return false;
+    const v = parseModelVersion(id);
+    return v.major > 2 || (v.major === 2 && v.minor >= 5);
+  }
+
+  function preparePayloadForModel(payload, modelId, disableThinking) {
+    const cloned = Object.assign({}, payload || {});
+    const gen = Object.assign({}, cloned.generationConfig || {});
+    const attached = Boolean(disableThinking && supportsZeroThinking(modelId));
+    if (attached) {
+      gen.thinkingConfig = { thinkingBudget: 0 };
+    } else if (gen.thinkingConfig) {
+      delete gen.thinkingConfig;
+    }
+    cloned.generationConfig = gen;
+    return { payload: cloned, hadThinkingConfig: attached };
+  }
+
+  function extractDeltaText(json) {
+    const cands = json && Array.isArray(json.candidates) ? json.candidates : [];
+    const parts = cands[0] && cands[0].content && Array.isArray(cands[0].content.parts)
+      ? cands[0].content.parts
+      : [];
+    return parts
+      .filter(p => typeof p.text === 'string' && !p.thought)
+      .map(p => p.text)
+      .join('');
+  }
+
   async function callGeminiOnce(apiKey, modelId, payload) {
     const url = `${API_BASE}/models/${encodeURIComponent(modelId)}:generateContent?key=${encodeURIComponent(apiKey)}`;
     const res = await fetchWithTimeout(url, {
@@ -277,11 +308,99 @@
     return extractCandidateText(json);
   }
 
-  async function callGemini(cfgInput, payload) {
+  async function callGeminiStreamOnce(apiKey, modelId, payload, onChunk) {
+    const url = `${API_BASE}/models/${encodeURIComponent(modelId)}:streamGenerateContent?alt=sse&key=${encodeURIComponent(apiKey)}`;
+    const res = await fetchWithTimeout(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    });
+    if (!res.ok) {
+      let msg = `HTTP ${res.status}`;
+      try {
+        const errData = await res.json();
+        if (errData && errData.error && errData.error.message) msg = errData.error.message;
+      } catch (e) {}
+      const err = new Error(msg);
+      err.status = res.status;
+      throw err;
+    }
+    if (!res.body || typeof res.body.getReader !== 'function') {
+      const text = await callGeminiOnce(apiKey, modelId, payload);
+      if (typeof onChunk === 'function') onChunk(text);
+      return text;
+    }
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder('utf-8');
+    let buffer = '';
+    let fullText = '';
+
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const lines = buffer.split(/\r?\n/);
+      buffer = lines.pop() || '';
+      for (let i = 0; i < lines.length; i++) {
+        const line = lines[i].trim();
+        if (!line.startsWith('data:')) continue;
+        const jsonStr = line.slice(5).trim();
+        if (!jsonStr || jsonStr === '[DONE]') continue;
+        try {
+          const parsed = JSON.parse(jsonStr);
+          const delta = extractDeltaText(parsed);
+          if (delta) {
+            fullText += delta;
+            if (typeof onChunk === 'function') onChunk(fullText);
+          }
+        } catch (e) {}
+      }
+    }
+
+    const tail = buffer.trim();
+    if (tail.startsWith('data:')) {
+      const jsonStr = tail.slice(5).trim();
+      if (jsonStr && jsonStr !== '[DONE]') {
+        try {
+          const parsed = JSON.parse(jsonStr);
+          const delta = extractDeltaText(parsed);
+          if (delta) {
+            fullText += delta;
+            if (typeof onChunk === 'function') onChunk(fullText);
+          }
+        } catch (e) {}
+      }
+    }
+
+    if (!fullText.trim()) {
+      throw new Error('Gemini returned an empty streamed response.');
+    }
+    return fullText.trim();
+  }
+
+  async function runAttempt(apiKey, modelId, basePayload, disableThinking, onChunk) {
+    const prep = preparePayloadForModel(basePayload, modelId, disableThinking);
+    const exec = typeof onChunk === 'function'
+      ? (p) => callGeminiStreamOnce(apiKey, modelId, p, onChunk)
+      : (p) => callGeminiOnce(apiKey, modelId, p);
+    try {
+      return await exec(prep.payload);
+    } catch (err) {
+      if (err && err.status === 400 && prep.hadThinkingConfig) {
+        const plain = preparePayloadForModel(basePayload, modelId, false);
+        return await exec(plain.payload);
+      }
+      throw err;
+    }
+  }
+
+  async function callGemini(cfgInput, payload, opts) {
     const cfg = cfgInput && cfgInput.apiKey ? Object.assign({}, cfgInput) : loadConfig();
     if (!isConfigured(cfg)) {
       throw new Error('Add a free Gemini API key in Settings & Sync first.');
     }
+    const disableThinking = Boolean(opts && opts.disableThinking);
+    const onChunk = opts && typeof opts.onChunk === 'function' ? opts.onChunk : null;
 
     let model = cfg.model;
     let fallback = cfg.fallbackModel;
@@ -295,7 +414,7 @@
     if (!model) throw new Error('No compatible Gemini model found for this key.');
 
     try {
-      const text = await callGeminiOnce(cfg.apiKey, model, payload);
+      const text = await runAttempt(cfg.apiKey, model, payload, disableThinking, onChunk);
       return { text, modelUsed: model };
     } catch (err) {
       const status = err && err.status;
@@ -305,11 +424,11 @@
         const retryModel = picked.primary && picked.primary !== model ? picked.primary : picked.fallback;
         if (retryModel) {
           saveConfig({ apiKey: cfg.apiKey, model: retryModel, fallbackModel: picked.fallback, availableModels: models });
-          const text = await callGeminiOnce(cfg.apiKey, retryModel, payload);
+          const text = await runAttempt(cfg.apiKey, retryModel, payload, disableThinking, onChunk);
           return { text, modelUsed: retryModel };
         }
       } else if ((status === 429 || status === 503) && fallback && fallback !== model) {
-        const text = await callGeminiOnce(cfg.apiKey, fallback, payload);
+        const text = await runAttempt(cfg.apiKey, fallback, payload, disableThinking, onChunk);
         return { text, modelUsed: fallback };
       }
       throw err;
@@ -475,11 +594,12 @@
       contents: [{ role: 'user', parts }],
       generationConfig: {
         responseMimeType: 'application/json',
-        temperature: 0.2
+        temperature: 0.2,
+        maxOutputTokens: 700
       }
     };
 
-    const res = await callGemini(cfg, payload);
+    const res = await callGemini(cfg, payload, { disableThinking: true });
     const parsed = parseJsonBlock(res.text);
     const bag = sanitizeBagResult(parsed, dose);
     return { bag, modelUsed: res.modelUsed };
@@ -616,7 +736,7 @@
     return lines.join('\n');
   }
 
-  async function askBarista(cfg, chatHistory, userMessage, context) {
+  async function askBarista(cfg, chatHistory, userMessage, context, onChunk) {
     const history = Array.isArray(chatHistory) ? chatHistory.slice(-10) : [];
     const contents = [];
     history.forEach(m => {
@@ -637,11 +757,12 @@
       },
       contents,
       generationConfig: {
-        temperature: 0.45
+        temperature: 0.45,
+        maxOutputTokens: 450
       }
     };
 
-    const res = await callGemini(cfg, payload);
+    const res = await callGemini(cfg, payload, { disableThinking: true, onChunk });
     const parsed = parseRecipeSuggestion(res.text, context && context.selectedBean);
     return {
       text: parsed.text,
@@ -657,6 +778,7 @@
     isConfigured,
     listModels,
     pickBestFlashModels,
+    supportsZeroThinking,
     testApiKey,
     compressImageFile,
     callGemini,
