@@ -22,7 +22,10 @@
     'learnlm',
     'gemma',
     'nano',
-    'thinking'
+    'thinking',
+    'image',
+    'live',
+    'dialog'
   ];
 
   function loadConfig() {
@@ -243,7 +246,9 @@
     const parts = cands[0] && cands[0].content && Array.isArray(cands[0].content.parts)
       ? cands[0].content.parts
       : [];
-    const text = parts.map(p => (typeof p.text === 'string' ? p.text : '')).join('\n').trim();
+    const nonThoughtParts = parts.filter(p => typeof p.text === 'string' && !p.thought);
+    const chosenParts = nonThoughtParts.length > 0 ? nonThoughtParts : parts;
+    const text = chosenParts.map(p => (typeof p.text === 'string' ? p.text : '')).join('\n').trim();
     if (!text) {
       const reason = cands[0] && cands[0].finishReason ? cands[0].finishReason : 'empty response';
       throw new Error(`Gemini returned no text (${reason}).`);

@@ -1303,6 +1303,38 @@
     `);
   }
 
+  function suggestionDiffChips(bean, sug) {
+    if (!bean || !sug) return [];
+    const chips = [];
+    if (sug.grind != null && Number(sug.grind) !== Number(bean.grind)) {
+      chips.push(`Dial ${bean.grind} -> ${sug.grind}`);
+    }
+    if (sug.temp && sug.temp !== bean.temp) {
+      chips.push(`Temp ${bean.temp} -> ${sug.temp}`);
+    }
+    if (sug.strength != null && Number(sug.strength) !== Number(bean.strength)) {
+      chips.push(`Strength ${D.strengthLabel(bean.strength)} -> ${D.strengthLabel(sug.strength)}`);
+    }
+    if (sug.targetYieldMin != null || sug.targetYieldMax != null) {
+      const yMin = sug.targetYieldMin != null ? sug.targetYieldMin : bean.targetYieldMin;
+      const yMax = sug.targetYieldMax != null ? sug.targetYieldMax : yMin;
+      if (yMin !== bean.targetYieldMin || yMax !== bean.targetYieldMax) {
+        chips.push(`Yield ${yMin === yMax ? yMin : yMin + '-' + yMax} g`);
+      }
+    }
+    if (sug.targetTimeMin != null || sug.targetTimeMax != null) {
+      const tMin = sug.targetTimeMin != null ? sug.targetTimeMin : bean.targetTimeMin;
+      const tMax = sug.targetTimeMax != null ? sug.targetTimeMax : tMin;
+      if (tMin !== bean.targetTimeMin || tMax !== bean.targetTimeMax) {
+        chips.push(`Time ${tMin === tMax ? tMin : tMin + '-' + tMax} s`);
+      }
+    }
+    if (typeof sug.manualStop === 'boolean' && sug.manualStop !== Boolean(bean.manualStop)) {
+      chips.push(sug.manualStop ? 'Manual stop ON' : 'Manual stop OFF');
+    }
+    return chips;
+  }
+
   function renderAiChatModal() {
     if (!aiChat.open) return;
     const activeKey = aiThreadKey(aiChat.beanId);
