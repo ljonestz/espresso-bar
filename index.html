@@ -2,6 +2,7 @@
 <html lang="en" data-theme="light">
 <head>
   <meta charset="UTF-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: blob:; connect-src 'self' https://api.github.com https://generativelanguage.googleapis.com; worker-src 'self'; manifest-src 'self'; base-uri 'self'; form-action 'self'">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <meta name="theme-color" content="#F4EDE2">
   <meta name="apple-mobile-web-app-capable" content="yes">
@@ -14,7 +15,7 @@
   <link rel="icon" type="image/png" href="./icon-192.png">
   <link rel="apple-touch-icon" href="./icon-192.png">
   <link rel="manifest" href="./manifest.webmanifest">
-  <link rel="stylesheet" href="./styles.css?v=9">
+  <link rel="stylesheet" href="./styles.css?v=10">
 </head>
 <body>
   <div id="appRoot" class="app-shell">
@@ -29,34 +30,10 @@
   <label class="ios-haptic-hidden" for="iosHapticSwitch" id="iosHapticLabel" aria-hidden="true">h</label>
   <input class="ios-haptic-hidden" type="checkbox" switch id="iosHapticSwitch" aria-hidden="true">
 
-  <script src="./icons.js?v=9"></script>
-  <script src="./tips.js?v=9"></script>
-  <script src="./data.js?v=9"></script>
-  <script src="./ai.js?v=9"></script>
-  <script src="./app.js?v=9"></script>
-  <script>
-    if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
-      window.addEventListener('load', function () {
-        var hadController = Boolean(navigator.serviceWorker.controller);
-        var reloaded = false;
-        navigator.serviceWorker.addEventListener('controllerchange', function () {
-          if (!hadController || reloaded) return;
-          if (window.__espressoHasDraft && window.__espressoHasDraft()) {
-            var toast = document.getElementById('toastBanner');
-            if (toast) {
-              toast.textContent = 'Update ready - refresh after saving';
-              toast.classList.remove('hidden');
-            }
-            return;
-          }
-          reloaded = true;
-          window.location.reload();
-        });
-        navigator.serviceWorker.register('./sw.js', { updateViaCache: 'none' })
-          .then(function (reg) { return reg.update(); })
-          .catch(function () {});
-      });
-    }
-  </script>
+  <script src="./icons.js?v=10"></script>
+  <script src="./tips.js?v=10"></script>
+  <script src="./data.js?v=10"></script>
+  <script src="./ai.js?v=10"></script>
+  <script type="module" src="./js/main.js?v=10"></script>
 </body>
 </html>

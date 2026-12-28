@@ -1,13 +1,18 @@
-const CACHE_NAME = 'espresso-bar-v9';
+const CACHE_NAME = 'espresso-bar-v10';
 const ASSETS = [
   './',
   './index.html',
-  './styles.css?v=9',
-  './icons.js?v=9',
-  './tips.js?v=9',
-  './data.js?v=9',
-  './ai.js?v=9',
-  './app.js?v=9',
+  './styles.css?v=10',
+  './icons.js?v=10',
+  './tips.js?v=10',
+  './data.js?v=10',
+  './ai.js?v=10',
+  './js/store.js?v=10',
+  './js/haptics.js?v=10',
+  './js/sync.js?v=10',
+  './js/views.js?v=10',
+  './js/modals.js?v=10',
+  './js/main.js?v=10',
   './manifest.webmanifest',
   './icon-192.png',
   './icon-512.png'
