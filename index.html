@@ -14,14 +14,14 @@
   <link rel="icon" type="image/png" href="./icon-192.png">
   <link rel="apple-touch-icon" href="./icon-192.png">
   <link rel="manifest" href="./manifest.webmanifest">
-  <link rel="stylesheet" href="./styles.css?v=8">
+  <link rel="stylesheet" href="./styles.css?v=9">
 </head>
 <body>
   <div id="appRoot" class="app-shell">
     <header class="app-topbar" id="appTopbar"></header>
     <main class="app-body" id="appBody"></main>
     <nav class="mobile-tabbar" id="mobileTabbar" aria-label="Primary navigation"></nav>
-    <div class="modal-backdrop hidden" id="modalLayer"></div>
+    <div class="modal-backdrop hidden" id="modalLayer" role="dialog" aria-modal="true"></div>
     <div class="standby-overlay hidden" id="standbyOverlay" role="button" tabindex="0" aria-label="Tap anywhere to wake"></div>
     <div class="toast hidden" id="toastBanner" role="status" aria-live="polite"></div>
   </div>
@@ -29,11 +29,11 @@
   <label class="ios-haptic-hidden" for="iosHapticSwitch" id="iosHapticLabel" aria-hidden="true">h</label>
   <input class="ios-haptic-hidden" type="checkbox" switch id="iosHapticSwitch" aria-hidden="true">
 
-  <script src="./icons.js?v=8"></script>
-  <script src="./tips.js?v=8"></script>
-  <script src="./data.js?v=8"></script>
-  <script src="./ai.js?v=8"></script>
-  <script src="./app.js?v=8"></script>
+  <script src="./icons.js?v=9"></script>
+  <script src="./tips.js?v=9"></script>
+  <script src="./data.js?v=9"></script>
+  <script src="./ai.js?v=9"></script>
+  <script src="./app.js?v=9"></script>
   <script>
     if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
       window.addEventListener('load', function () {
@@ -41,6 +41,14 @@
         var reloaded = false;
         navigator.serviceWorker.addEventListener('controllerchange', function () {
           if (!hadController || reloaded) return;
+          if (window.__espressoHasDraft && window.__espressoHasDraft()) {
+            var toast = document.getElementById('toastBanner');
+            if (toast) {
+              toast.textContent = 'Update ready - refresh after saving';
+              toast.classList.remove('hidden');
+            }
+            return;
+          }
           reloaded = true;
           window.location.reload();
         });

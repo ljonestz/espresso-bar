@@ -116,29 +116,58 @@
   }
 
   const REQUEST_TIMEOUT_MS = 25000;
+  const STREAM_IDLE_TIMEOUT_MS = 15000;
 
-  async function fetchWithTimeout(url, options, timeoutMs) {
+  function localTodayIso() {
+    const d = new Date();
+    const y = d.getFullYear();
+    const m = String(d.getMonth() + 1).padStart(2, '0');
+    const day = String(d.getDate()).padStart(2, '0');
+    return `${y}-${m}-${day}`;
+  }
+
+  async function fetchWithTimeout(url, options, timeoutMs, externalSignal) {
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), timeoutMs || REQUEST_TIMEOUT_MS);
+    let timedOut = false;
+    const onExternalAbort = () => controller.abort();
+    if (externalSignal) {
+      if (externalSignal.aborted) {
+        const abortErr = new Error('Request cancelled.');
+        abortErr.name = 'AbortError';
+        throw abortErr;
+      }
+      externalSignal.addEventListener('abort', onExternalAbort, { once: true });
+    }
+    const timer = setTimeout(() => {
+      timedOut = true;
+      controller.abort();
+    }, timeoutMs || REQUEST_TIMEOUT_MS);
     try {
       return await fetch(url, Object.assign({}, options || {}, { signal: controller.signal }));
     } catch (err) {
       if (err && err.name === 'AbortError') {
-        throw new Error('Request timed out. Check Wi-Fi and try again.');
+        if (timedOut) {
+          throw new Error('Request timed out. Check Wi-Fi and try again.');
+        }
+        const cancelErr = new Error('Request cancelled.');
+        cancelErr.name = 'AbortError';
+        throw cancelErr;
       }
       throw err;
     } finally {
       clearTimeout(timer);
+      if (externalSignal) externalSignal.removeEventListener('abort', onExternalAbort);
     }
   }
 
-  async function listModels(apiKey) {
+  async function listModels(apiKey, externalSignal) {
     const key = String(apiKey || '').trim();
     if (!key) throw new Error('Enter a Gemini API key first.');
-    const res = await fetchWithTimeout(`${API_BASE}/models?key=${encodeURIComponent(key)}`, {
+    const res = await fetchWithTimeout(`${API_BASE}/models`, {
       method: 'GET',
-      cache: 'no-store'
-    });
+      cache: 'no-store',
+      headers: { 'x-goog-api-key': key }
+    }, REQUEST_TIMEOUT_MS, externalSignal);
     if (!res.ok) {
       let msg = `HTTP ${res.status}`;
       try {
@@ -199,15 +228,21 @@
         reject(new Error('No image selected.'));
         return;
       }
-      const reader = new FileReader();
-      reader.onerror = () => reject(new Error('Could not read image file.'));
-      reader.onload = () => {
-        const img = new Image();
-        img.onerror = () => reject(new Error('Unsupported image format. If using HEIC, save/share as JPEG and retry.'));
-        img.onload = () => {
+      const objectUrl = URL.createObjectURL(file);
+      const img = new Image();
+      const cleanup = () => {
+        try { URL.revokeObjectURL(objectUrl); } catch (e) {}
+      };
+      img.onerror = () => {
+        cleanup();
+        reject(new Error('Unsupported image format. If using HEIC, save/share as JPEG and retry.'));
+      };
+      img.onload = () => {
+        try {
           let w = img.naturalWidth || img.width;
           let h = img.naturalHeight || img.height;
           if (!w || !h) {
+            cleanup();
             reject(new Error('Invalid image dimensions.'));
             return;
           }
@@ -227,6 +262,7 @@
           ctx.drawImage(img, 0, 0, w, h);
           const dataUrl = canvas.toDataURL('image/jpeg', q);
           const comma = dataUrl.indexOf(',');
+          cleanup();
           resolve({
             mimeType: 'image/jpeg',
             data: comma >= 0 ? dataUrl.slice(comma + 1) : dataUrl,
@@ -234,10 +270,12 @@
             width: w,
             height: h
           });
-        };
-        img.src = reader.result;
+        } catch (err) {
+          cleanup();
+          reject(err);
+        }
       };
-      reader.readAsDataURL(file);
+      img.src = objectUrl;
     });
   }
 
@@ -287,13 +325,13 @@
       .join('');
   }
 
-  async function callGeminiOnce(apiKey, modelId, payload) {
-    const url = `${API_BASE}/models/${encodeURIComponent(modelId)}:generateContent?key=${encodeURIComponent(apiKey)}`;
+  async function callGeminiOnce(apiKey, modelId, payload, externalSignal) {
+    const url = `${API_BASE}/models/${encodeURIComponent(modelId)}:generateContent`;
     const res = await fetchWithTimeout(url, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
       body: JSON.stringify(payload)
-    });
+    }, REQUEST_TIMEOUT_MS, externalSignal);
     if (!res.ok) {
       let msg = `HTTP ${res.status}`;
       try {
@@ -308,13 +346,13 @@
     return extractCandidateText(json);
   }
 
-  async function callGeminiStreamOnce(apiKey, modelId, payload, onChunk) {
-    const url = `${API_BASE}/models/${encodeURIComponent(modelId)}:streamGenerateContent?alt=sse&key=${encodeURIComponent(apiKey)}`;
+  async function callGeminiStreamOnce(apiKey, modelId, payload, onChunk, externalSignal) {
+    const url = `${API_BASE}/models/${encodeURIComponent(modelId)}:streamGenerateContent?alt=sse`;
     const res = await fetchWithTimeout(url, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
       body: JSON.stringify(payload)
-    });
+    }, REQUEST_TIMEOUT_MS, externalSignal);
     if (!res.ok) {
       let msg = `HTTP ${res.status}`;
       try {
@@ -326,7 +364,7 @@
       throw err;
     }
     if (!res.body || typeof res.body.getReader !== 'function') {
-      const text = await callGeminiOnce(apiKey, modelId, payload);
+      const text = await callGeminiOnce(apiKey, modelId, payload, externalSignal);
       if (typeof onChunk === 'function') onChunk(text);
       return text;
     }
@@ -335,26 +373,72 @@
     let buffer = '';
     let fullText = '';
 
-    while (true) {
-      const { value, done } = await reader.read();
-      if (done) break;
-      buffer += decoder.decode(value, { stream: true });
-      const lines = buffer.split(/\r?\n/);
-      buffer = lines.pop() || '';
-      for (let i = 0; i < lines.length; i++) {
-        const line = lines[i].trim();
-        if (!line.startsWith('data:')) continue;
-        const jsonStr = line.slice(5).trim();
-        if (!jsonStr || jsonStr === '[DONE]') continue;
-        try {
-          const parsed = JSON.parse(jsonStr);
-          const delta = extractDeltaText(parsed);
-          if (delta) {
-            fullText += delta;
-            if (typeof onChunk === 'function') onChunk(fullText);
-          }
-        } catch (e) {}
+    const onAbort = () => {
+      try { reader.cancel(); } catch (e) {}
+    };
+    if (externalSignal) {
+      if (externalSignal.aborted) {
+        onAbort();
+        const err = new Error('Request cancelled.');
+        err.name = 'AbortError';
+        throw err;
       }
+      externalSignal.addEventListener('abort', onAbort, { once: true });
+    }
+
+    const readWithIdleTimeout = () => new Promise((resolve, reject) => {
+      let settled = false;
+      const idleTimer = setTimeout(() => {
+        if (settled) return;
+        settled = true;
+        try { reader.cancel(); } catch (e) {}
+        reject(new Error('Stream stalled. Check Wi-Fi and try again.'));
+      }, STREAM_IDLE_TIMEOUT_MS);
+      reader.read().then(
+        (resVal) => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(idleTimer);
+          resolve(resVal);
+        },
+        (err) => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(idleTimer);
+          reject(err);
+        }
+      );
+    });
+
+    try {
+      while (true) {
+        if (externalSignal && externalSignal.aborted) {
+          const err = new Error('Request cancelled.');
+          err.name = 'AbortError';
+          throw err;
+        }
+        const { value, done } = await readWithIdleTimeout();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        const lines = buffer.split(/\r?\n/);
+        buffer = lines.pop() || '';
+        for (let i = 0; i < lines.length; i++) {
+          const line = lines[i].trim();
+          if (!line.startsWith('data:')) continue;
+          const jsonStr = line.slice(5).trim();
+          if (!jsonStr || jsonStr === '[DONE]') continue;
+          try {
+            const parsed = JSON.parse(jsonStr);
+            const delta = extractDeltaText(parsed);
+            if (delta) {
+              fullText += delta;
+              if (typeof onChunk === 'function') onChunk(fullText);
+            }
+          } catch (e) {}
+        }
+      }
+    } finally {
+      if (externalSignal) externalSignal.removeEventListener('abort', onAbort);
     }
 
     const tail = buffer.trim();
@@ -378,11 +462,11 @@
     return fullText.trim();
   }
 
-  async function runAttempt(apiKey, modelId, basePayload, disableThinking, onChunk) {
+  async function runAttempt(apiKey, modelId, basePayload, disableThinking, onChunk, externalSignal) {
     const prep = preparePayloadForModel(basePayload, modelId, disableThinking);
     const exec = typeof onChunk === 'function'
-      ? (p) => callGeminiStreamOnce(apiKey, modelId, p, onChunk)
-      : (p) => callGeminiOnce(apiKey, modelId, p);
+      ? (p) => callGeminiStreamOnce(apiKey, modelId, p, onChunk, externalSignal)
+      : (p) => callGeminiOnce(apiKey, modelId, p, externalSignal);
     try {
       return await exec(prep.payload);
     } catch (err) {
@@ -401,11 +485,12 @@
     }
     const disableThinking = Boolean(opts && opts.disableThinking);
     const onChunk = opts && typeof opts.onChunk === 'function' ? opts.onChunk : null;
+    const signal = opts && opts.signal ? opts.signal : null;
 
     let model = cfg.model;
     let fallback = cfg.fallbackModel;
     if (!model) {
-      const models = await listModels(cfg.apiKey);
+      const models = await listModels(cfg.apiKey, signal);
       const picked = pickBestFlashModels(models);
       model = picked.primary;
       fallback = picked.fallback;
@@ -414,22 +499,37 @@
     if (!model) throw new Error('No compatible Gemini model found for this key.');
 
     try {
-      const text = await runAttempt(cfg.apiKey, model, payload, disableThinking, onChunk);
+      const text = await runAttempt(cfg.apiKey, model, payload, disableThinking, onChunk, signal);
       return { text, modelUsed: model };
     } catch (err) {
+      if (err && err.name === 'AbortError') throw err;
       const status = err && err.status;
       if (status === 404) {
-        const models = await listModels(cfg.apiKey);
+        const models = await listModels(cfg.apiKey, signal);
         const picked = pickBestFlashModels(models);
         const retryModel = picked.primary && picked.primary !== model ? picked.primary : picked.fallback;
         if (retryModel) {
           saveConfig({ apiKey: cfg.apiKey, model: retryModel, fallbackModel: picked.fallback, availableModels: models });
-          const text = await runAttempt(cfg.apiKey, retryModel, payload, disableThinking, onChunk);
+          const text = await runAttempt(cfg.apiKey, retryModel, payload, disableThinking, onChunk, signal);
           return { text, modelUsed: retryModel };
         }
-      } else if ((status === 429 || status === 503) && fallback && fallback !== model) {
-        const text = await runAttempt(cfg.apiKey, fallback, payload, disableThinking, onChunk);
-        return { text, modelUsed: fallback };
+      } else if (status === 429 || status === 503) {
+        let fb = fallback && fallback !== model ? fallback : '';
+        if (!fb) {
+          try {
+            const models = await listModels(cfg.apiKey, signal);
+            const picked = pickBestFlashModels(models);
+            const candidate = picked.fallback && picked.fallback !== model ? picked.fallback : (picked.primary && picked.primary !== model ? picked.primary : '');
+            if (candidate) {
+              fb = candidate;
+              saveConfig({ apiKey: cfg.apiKey, model, fallbackModel: candidate, availableModels: models });
+            }
+          } catch (e) {}
+        }
+        if (fb) {
+          const text = await runAttempt(cfg.apiKey, fb, payload, disableThinking, onChunk, signal);
+          return { text, modelUsed: fb };
+        }
       }
       throw err;
     }
@@ -548,10 +648,12 @@
     const dose = Number(defaultDose) || 18.0;
     const prompt = [
       'You are reading photos of a specialty coffee bag (front and optional back label) for a home espresso hobbyist using a Ninja Luxe Cafe Essential (ES501).',
+      `Today: ${localTodayIso()} (use this to resolve year if a roast stamp shows MM/DD only).`,
       'ES501 rules:',
       '- grind: integer 1 to 25 (lower number = finer grind).',
       '- temp: "Low", "Med", or "High" (Low for decaf/dark/woody-prone; Med for medium; High for dense light roasts).',
       '- strength: 3 = Highest (~1:2 tightest ratio, ~36g out for 18g dose), 2 = Middle (~1:2.5 ratio, ~45-51g out, good for light roasts), 1 = Lowest (lungo).',
+      '- Timing convention: targetTimeMin/Max are measured from FIRST DROP in the cup (post-pre-infusion, NOT total pump time; ES501 pre-infusion adds ~6-8s before first drop).',
       `- Default dose is ${dose.toFixed(1)} g.`,
       '- Calibrate your starting dial against this user\'s dialed-in coffees:',
       formatBeanContextList(existingBeans),
@@ -595,7 +697,7 @@
       generationConfig: {
         responseMimeType: 'application/json',
         temperature: 0.2,
-        maxOutputTokens: 700
+        maxOutputTokens: 1000
       }
     };
 
@@ -610,6 +712,9 @@
     const out = {};
     if (raw.grind != null && Number.isFinite(Number(raw.grind))) {
       out.grind = clamp(Math.round(Number(raw.grind)), 1, 25);
+    }
+    if (raw.dose != null && Number.isFinite(Number(raw.dose))) {
+      out.dose = clamp(Math.round(Number(raw.dose) * 2) / 2, 14, 24);
     }
     if (raw.temp != null) {
       const t = matchEnum(raw.temp, VALID_TEMPS, '');
@@ -655,7 +760,7 @@
     if (raw.summary) {
       out.summary = stripEmDashes(raw.summary).trim().slice(0, 120);
     }
-    const hasRecipeChange = out.grind != null || out.temp != null || out.strength != null
+    const hasRecipeChange = out.grind != null || out.dose != null || out.temp != null || out.strength != null
       || out.targetYieldMin != null || out.targetTimeMin != null || typeof out.manualStop === 'boolean';
     return hasRecipeChange ? out : null;
   }
@@ -686,8 +791,17 @@
     const pendingShot = ctx.pendingShot || null;
     const dose = Number(ctx.defaultDose) || 18.0;
 
+    const D = global.EspressoData;
+    const fmtShotStats = (s) => {
+      const d = Number(s.dose || dose);
+      const ratio = D && D.calcRatio ? D.calcRatio(s.yieldG, d) : `1:${(Number(s.yieldG) / d).toFixed(1)}`;
+      const flow = D && D.calcFlowRate ? D.calcFlowRate(s.yieldG, s.timeS) : (Number(s.timeS) > 0 ? Math.round((Number(s.yieldG) / Number(s.timeS)) * 100) / 100 : null);
+      return `${d.toFixed(1)}g in -> ${s.yieldG}g (${ratio}) in ${s.timeS}s post-drip${flow != null ? ` (${flow.toFixed(2)} g/s)` : ''}`;
+    };
+
     const lines = [
       'You are an expert, concise barista coach helping a knowledgeable home espresso hobbyist troubleshoot on a Ninja Luxe Cafe Essential (ES501).',
+      `Today: ${localTodayIso()}`,
       'Rules:',
       '- Never use em dashes. Use hyphens or rephrase.',
       '- Skip beginner fluff. Be specific, practical, and calibrated to ES501 mechanics:',
@@ -695,28 +809,37 @@
       '  * temp: Low, Med, or High',
       '  * strength: 3 = Highest (~1:2 tightest), 2 = Middle (~1:2.5), 1 = Lowest (lungo)',
       '  * manual stop on scale is encouraged for decaf or avoiding woody tail-end bitterness.',
+      '- CRITICAL TIMING CONVENTION: `timeS` and target time ranges are measured from FIRST DROP in the cup (post-pre-infusion, NOT total pump time; ES501 pre-infusion adds ~6-8s before first drop). Flow rate (yieldG / timeS) is post-drip liquid flow in g/s.',
       `- Default dose is ${dose.toFixed(1)} g.`,
       '- Keep replies crisp (2-4 short sentences or up to 3 compact bullets).',
       ''
     ];
 
     if (bean) {
-      const beanShots = shots.filter(s => s.beanId === bean.id).slice(0, 8);
+      const storage = D && D.beanStorageMode ? D.beanStorageMode(bean) : (bean.frozen ? 'thawed' : 'fresh');
+      const effAge = D && D.effectiveAge ? `${D.effectiveAge(bean)}d effective` : 'unknown';
+      const isSameShot = (a, b) => Boolean(a && b && (
+        (a.id && b.id && a.id === b.id) ||
+        (a.at === b.at && Number(a.grind) === Number(b.grind) && Number(a.yieldG) === Number(b.yieldG) && Number(a.timeS) === Number(b.timeS))
+      ));
+      const beanShots = shots
+        .filter(s => s.beanId === bean.id && !isSameShot(s, pendingShot))
+        .slice(0, 8);
       lines.push(`ACTIVE BEAN: ${bean.name} (${bean.subtitle || 'no origin'})`);
-      lines.push(`Profile: roast=${bean.roast}, decaf=${Boolean(bean.decaf)}, process=${bean.process}, density=${bean.density}, frozen=${Boolean(bean.frozen)}, roastDate=${bean.roastDate || 'unknown'}, thawedDate=${bean.thawedDate || 'n/a'}`);
-      lines.push(`Current target: dial=${bean.grind}, temp=${bean.temp}, strength=${bean.strength}, dose=${bean.dose || dose}g, yield=${bean.targetYieldMin}-${bean.targetYieldMax}g, time=${bean.targetTimeMin}-${bean.targetTimeMax}s, manualStop=${Boolean(bean.manualStop)}`);
+      lines.push(`Profile: roast=${bean.roast}, decaf=${Boolean(bean.decaf)}, process=${bean.process}, density=${bean.density}, storage=${storage}, age=${effAge}, roastDate=${bean.roastDate || 'unknown'}, thawedDate=${bean.thawedDate || 'n/a'}, restedBeforeFreeze=${bean.restedBeforeFreeze != null ? bean.restedBeforeFreeze + 'd' : 'n/a'}`);
+      lines.push(`Current target: dial=${bean.grind}, temp=${bean.temp}, strength=${bean.strength}, dose=${bean.dose || dose}g, yield=${bean.targetYieldMin}-${bean.targetYieldMax}g, firstDropTime=${bean.targetTimeMin}-${bean.targetTimeMax}s, manualStop=${Boolean(bean.manualStop)}`);
       if (bean.notes) lines.push(`Notes: ${bean.notes}`);
       if (pendingShot) {
-        lines.push(`JUST-LOGGED SHOT (not yet applied): dial=${pendingShot.grind}, temp=${pendingShot.temp}, strength=${pendingShot.strength}, dose=${pendingShot.dose}g, yield=${pendingShot.yieldG}g, time=${pendingShot.timeS}s, tasteLevel=${pendingShot.tasteLevel}/5 (1=very sour, 3=balanced, 5=very bitter), verdict=${pendingShot.verdict}/5, tags=[${(pendingShot.tags || []).join(', ')}]`);
+        lines.push(`JUST-LOGGED SHOT: dial=${pendingShot.grind}, temp=${pendingShot.temp}, strength=${pendingShot.strength}, ${fmtShotStats(pendingShot)}, tasteLevel=${pendingShot.tasteLevel}/5 (1=very sour, 3=balanced, 5=very bitter), verdict=${pendingShot.verdict}/5, tags=[${(pendingShot.tags || []).join(', ')}]`);
       }
       if (beanShots.length > 0) {
         lines.push('Recent shot history (newest first):');
         beanShots.forEach(s => {
-          lines.push(`- ${s.at}: dial ${s.grind}, ${s.temp}, str ${s.strength}, ${s.yieldG}g in ${s.timeS}s, taste ${s.tasteLevel}/5, verdict ${s.verdict}/5${s.tags && s.tags.length ? ' [' + s.tags.join(',') + ']' : ''} | ${s.advice || ''}`);
+          lines.push(`- ${s.at}: dial ${s.grind}, ${s.temp}, str ${s.strength}, ${fmtShotStats(s)}, taste ${s.tasteLevel}/5, verdict ${s.verdict}/5${s.tags && s.tags.length ? ' [' + s.tags.join(',') + ']' : ''} | ${s.advice || ''}`);
         });
       }
       lines.push('');
-      lines.push('Only when recommending concrete recipe changes for the active bean, append ONE fenced ```recipe block at the very end with JSON containing only the keys you want to change (valid keys: grind, temp, strength, targetYieldMin, targetYieldMax, targetTimeMin, targetTimeMax, manualStop, noteAppend, summary). Example:');
+      lines.push('Only when recommending concrete recipe changes for the active bean, append ONE fenced ```recipe block at the very end with JSON containing only the keys you want to change (valid keys: grind, dose, temp, strength, targetYieldMin, targetYieldMax, targetTimeMin, targetTimeMax, manualStop, noteAppend, summary). dose must be 14-24 in 0.5g steps. Example:');
       lines.push('```recipe');
       lines.push('{"grind":9,"temp":"Low","manualStop":true,"targetYieldMin":30,"targetYieldMax":32,"summary":"Dial 9, Low temp, stop at 30-32 g"}');
       lines.push('```');
@@ -728,7 +851,7 @@
       if (recent.length > 0) {
         lines.push('Recent shots (newest first):');
         recent.forEach(s => {
-          lines.push(`- ${s.at} ${s.beanName}: dial ${s.grind}, ${s.temp}, str ${s.strength}, ${s.yieldG}g/${s.timeS}s, taste ${s.tasteLevel}/5, verdict ${s.verdict}/5`);
+          lines.push(`- ${s.at} ${s.beanName}: dial ${s.grind}, ${s.temp}, str ${s.strength}, ${fmtShotStats(s)}, taste ${s.tasteLevel}/5, verdict ${s.verdict}/5`);
         });
       }
     }
@@ -736,7 +859,7 @@
     return lines.join('\n');
   }
 
-  async function askBarista(cfg, chatHistory, userMessage, context, onChunk) {
+  async function askBarista(cfg, chatHistory, userMessage, context, onChunk, externalSignal) {
     const history = Array.isArray(chatHistory) ? chatHistory.slice(-10) : [];
     const contents = [];
     history.forEach(m => {
@@ -758,11 +881,11 @@
       contents,
       generationConfig: {
         temperature: 0.45,
-        maxOutputTokens: 450
+        maxOutputTokens: 800
       }
     };
 
-    const res = await callGemini(cfg, payload, { disableThinking: true, onChunk });
+    const res = await callGemini(cfg, payload, { disableThinking: true, onChunk, signal: externalSignal });
     const parsed = parseRecipeSuggestion(res.text, context && context.selectedBean);
     return {
       text: parsed.text,

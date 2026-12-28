@@ -214,9 +214,15 @@
 
   /** 4-pip roast depth indicator (1 Light .. 4 Dark) */
   function roastPips(roast) {
+    const safeRoast = String(roast || 'Med')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
     const r = String(roast || 'Med').toLowerCase();
     const level = r === 'light' ? 1 : (r === 'med-dark' ? 3 : (r === 'dark' ? 4 : 2));
-    let s = `<span class="roast-pips" title="Roast: ${roast || 'Med'}">`;
+    let s = `<span class="roast-pips" title="Roast: ${safeRoast}">`;
     for (let i = 1; i <= 4; i++) {
       s += `<span class="roast-pip${i <= level ? ' on' : ''}" aria-hidden="true"></span>`;
     }

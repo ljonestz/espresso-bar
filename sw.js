@@ -1,13 +1,13 @@
-const CACHE_NAME = 'espresso-bar-v8';
+const CACHE_NAME = 'espresso-bar-v9';
 const ASSETS = [
   './',
   './index.html',
-  './styles.css?v=8',
-  './icons.js?v=8',
-  './tips.js?v=8',
-  './data.js?v=8',
-  './ai.js?v=8',
-  './app.js?v=8',
+  './styles.css?v=9',
+  './icons.js?v=9',
+  './tips.js?v=9',
+  './data.js?v=9',
+  './ai.js?v=9',
+  './app.js?v=9',
   './manifest.webmanifest',
   './icon-192.png',
   './icon-512.png'
@@ -42,6 +42,10 @@ self.addEventListener('fetch', (event) => {
         }
         return res;
       })
-      .catch(() => caches.match(req))
+      .catch(() => caches.match(req).then((cached) => {
+        if (cached) return cached;
+        if (req.mode === 'navigate') return caches.match('./index.html');
+        return undefined;
+      }))
   );
 });

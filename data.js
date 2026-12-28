@@ -429,10 +429,38 @@
     return Math.max(0, Math.round((b - a) / 86400000));
   }
 
+  function beanStorageMode(bean) {
+    if (!bean) return 'fresh';
+    if (bean.storage === 'fresh' || bean.storage === 'thawed' || bean.storage === 'frozen_dosing') {
+      return bean.storage;
+    }
+    return bean.frozen ? 'thawed' : 'fresh';
+  }
+
   function effectiveAge(bean, nowDate) {
     const ref = nowDate || new Date();
-    if (!bean.frozen) return daysBetween(bean.roastDate, ref);
-    return (Number(bean.restedBeforeFreeze) || 0) + daysBetween(bean.thawedDate, ref);
+    const mode = beanStorageMode(bean);
+    if (mode === 'frozen_dosing') {
+      return Number(bean.restedBeforeFreeze) || 0;
+    }
+    if (mode === 'thawed') {
+      return (Number(bean.restedBeforeFreeze) || 0) + daysBetween(bean.thawedDate, ref);
+    }
+    return daysBetween(bean.roastDate, ref);
+  }
+
+  function calcRatio(yieldG, dose) {
+    const y = Number(yieldG);
+    const d = Number(dose);
+    if (!Number.isFinite(y) || !Number.isFinite(d) || y <= 0 || d <= 0) return '';
+    return `1:${(y / d).toFixed(1)}`;
+  }
+
+  function calcFlowRate(yieldG, timeS) {
+    const y = Number(yieldG);
+    const t = Number(timeS);
+    if (!Number.isFinite(y) || !Number.isFinite(t) || y <= 0 || t <= 0) return null;
+    return Math.round((y / t) * 100) / 100;
   }
 
   function formatYieldTarget(bean) {
@@ -592,19 +620,42 @@
     const tempIdx = TEMPS.indexOf(shot.temp);
     const prev = bean.lastShot;
     const t = Number(shot.tasteLevel);
+    const y = Number(shot.yieldG);
+    const timeS = Number(shot.timeS);
+    const yMin = Number(bean.targetYieldMin) || 34;
+    const yMax = Number(bean.targetYieldMax) || 38;
+    const tMin = Number(bean.targetTimeMin) || 25;
+    const tMax = Number(bean.targetTimeMax) || 29;
+    const tMid = midTarget(tMin, tMax, 27);
+    const fastCutoff = tMin - 1;
+    const veryFastCutoff = Math.max(8, tMin - 5);
+    const slowCutoff = tMax + 2;
+    const verySlowCutoff = tMax + 7;
     const tags = Array.isArray(shot.tags) ? shot.tags : [];
 
     if (tags.includes('Channeled')) {
       action = `Hold ${nextGrind}, fix puck prep`;
-      rationale = 'Channeling skews flow speed and taste. Focus on distribution and tamp before changing the dial.';
+      rationale = 'Channeling skews post-drip flow and taste. Focus on distribution and tamp before changing the dial.';
     } else if (shot.verdict === 5) {
       action = `Dialed in at 5/5 (Grind ${nextGrind}, ${nextTemp} temp)`;
       rationale = `Sweet spot locked at Grind ${nextGrind}, ${nextTemp} temp, ${strengthLabel(nextStrength)} strength.`;
+    } else if ((t >= 4 || tags.includes('Woody') || tags.includes('Harsh')) && y > yMax + 3) {
+      nextManualStop = true;
+      nextYieldMin = yMin;
+      nextYieldMax = yMax;
+      action = `Stop earlier at ${yMin}-${yMax} g (overshot by ${Math.round(y - yMax)} g)`;
+      rationale = `Yield ran long (${y} g vs ${yMin}-${yMax} g target). Cut the pull on the scale before changing grind or temp.`;
+    } else if (t <= 2 && y < yMin - 3) {
+      nextManualStop = true;
+      nextYieldMin = yMin;
+      nextYieldMax = yMax;
+      action = `Let pull reach ${yMin}-${yMax} g (short by ${Math.round(yMin - y)} g)`;
+      rationale = `Yield stopped short (${y} g vs ${yMin}-${yMax} g target). Pull to target yield before grinding finer.`;
     } else if (tags.includes('Woody')) {
       if (tempIdx > 0) {
         nextTemp = TEMPS[tempIdx - 1];
         nextManualStop = true;
-        const cutTo = Math.max(24, Number(shot.yieldG) - 4);
+        const cutTo = Math.max(24, y - 4);
         nextYieldMin = Math.max(24, cutTo - 2);
         nextYieldMax = cutTo;
         action = `Lower temp to ${nextTemp} and stop at ${nextYieldMin}-${nextYieldMax} g`;
@@ -615,7 +666,7 @@
         rationale = 'Tightening the ratio reduces woody tail-end bitterness.';
       } else {
         nextManualStop = true;
-        const cutTo = Math.max(24, Number(shot.yieldG) - 4);
+        const cutTo = Math.max(24, y - 4);
         nextYieldMin = Math.max(24, cutTo - 2);
         nextYieldMax = cutTo;
         action = `Manual stop at ${nextYieldMin}-${nextYieldMax} g`;
@@ -648,51 +699,51 @@
         }
       }
     } else if (t === 1) {
-      if (shot.timeS < 27) {
-        const delta = shot.timeS < 20 ? 2 : 1;
+      if (timeS < tMax) {
+        const delta = timeS < veryFastCutoff ? 2 : 1;
         nextGrind = clamp(nextGrind - delta, 1, 25);
         action = `Grind finer: ${shot.grind} -> ${nextGrind}`;
-        rationale = `Very sour at ${shot.timeS} s. Finer grind slows flow and boosts sweetness.`;
+        rationale = `Very sour at ${timeS} s post-drip (target ${tMin}-${tMax} s). Finer grind slows flow and boosts sweetness.`;
       } else {
         nextGrind = clamp(nextGrind - 1, 1, 25);
         if (tempIdx < 2) nextTemp = TEMPS[tempIdx + 1];
         action = `Grind ${shot.grind} -> ${nextGrind}${nextTemp !== shot.temp ? `, temp -> ${nextTemp}` : ''}`;
-        rationale = `Strong sourness even at ${shot.timeS} s; finer grind and warmer water extract more.`;
+        rationale = `Strong sourness even at ${timeS} s from first drop; finer grind and warmer water extract more.`;
       }
     } else if (t === 2) {
-      if (shot.timeS < 24) {
+      if (timeS < fastCutoff) {
         nextGrind = clamp(nextGrind - 1, 1, 25);
         action = `Grind finer: ${shot.grind} -> ${nextGrind}`;
-        rationale = `Slightly sour and fast (${shot.timeS} s). One click finer lands closer to target.`;
+        rationale = `Slightly sour and fast (${timeS} s vs ${tMin}-${tMax} s first-drop target). One click finer lands closer.`;
       } else if (tempIdx < 2) {
         nextTemp = TEMPS[tempIdx + 1];
         action = `Raise temp: ${shot.temp} -> ${nextTemp}`;
-        rationale = `Flow time (${shot.timeS} s) looks good; warmer water gently rounds out acidity.`;
+        rationale = `First-drop time (${timeS} s) is in window; warmer water gently rounds out acidity.`;
       } else if (nextStrength > 1) {
         nextStrength = nextStrength - 1;
         action = `Lengthen ratio: strength -> ${strengthLabel(nextStrength)}`;
         rationale = 'Time and temp are already high; a longer ratio lifts sweetness.';
       }
     } else if (t === 4) {
-      if (shot.timeS > 34) {
+      if (timeS > slowCutoff) {
         nextGrind = clamp(nextGrind + 1, 1, 25);
         action = `Grind coarser: ${shot.grind} -> ${nextGrind}`;
-        rationale = `Slightly bitter and slow (${shot.timeS} s). One click coarser opens flow.`;
+        rationale = `Slightly bitter and slow (${timeS} s vs ${tMin}-${tMax} s first-drop target). One click coarser opens flow.`;
       } else if (tempIdx > 0) {
         nextTemp = TEMPS[tempIdx - 1];
         action = `Lower temp: ${shot.temp} -> ${nextTemp}`;
-        rationale = `Flow time (${shot.timeS} s) is clean; cooler water softens bitterness.`;
+        rationale = `First-drop time (${timeS} s) is in window; cooler water softens bitterness.`;
       } else if (nextStrength < 3) {
         nextStrength = nextStrength + 1;
         action = `Shorten ratio: strength -> ${strengthLabel(nextStrength)}`;
         rationale = 'Higher strength shortens the pull to cut tail-end bitterness.';
       }
     } else if (t === 5 || tags.includes('Harsh')) {
-      if (shot.timeS > 30) {
-        const delta = shot.timeS > 40 ? 2 : 1;
+      if (timeS > tMax) {
+        const delta = timeS > verySlowCutoff ? 2 : 1;
         nextGrind = clamp(nextGrind + delta, 1, 25);
         action = `Grind coarser: ${shot.grind} -> ${nextGrind}`;
-        rationale = `Very bitter at ${shot.timeS} s. Opening the grind relieves over-extraction.`;
+        rationale = `Very bitter at ${timeS} s post-drip (target ${tMin}-${tMax} s). Opening the grind relieves over-extraction.`;
       } else {
         nextGrind = clamp(nextGrind + 1, 1, 25);
         if (tempIdx > 0) nextTemp = TEMPS[tempIdx - 1];
@@ -714,11 +765,10 @@
         action = `Hold ${nextGrind}, ${nextTemp} temp (very close)`;
         rationale = 'Balanced 4/5 pull. Repeat once to confirm.';
       } else {
-        const targetMid = midTarget(bean.targetTimeMin, bean.targetTimeMax, 28);
-        const step = shot.timeS > targetMid + 2 ? 1 : -1;
+        const step = timeS > tMid + 2 ? 1 : -1;
         nextGrind = clamp(nextGrind + step, 1, 25);
         action = `Nudge grind: ${shot.grind} -> ${nextGrind}`;
-        rationale = `Small step toward ${formatTimeTarget(bean)} window for higher clarity.`;
+        rationale = `Small step toward ${formatTimeTarget(bean)} first-drop window for higher clarity.`;
       }
     }
 
@@ -766,6 +816,9 @@
     parseIsoDate,
     daysBetween,
     effectiveAge,
+    beanStorageMode,
+    calcRatio,
+    calcFlowRate,
     formatYieldTarget,
     formatTimeTarget,
     midTarget,

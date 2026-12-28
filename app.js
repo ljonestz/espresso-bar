@@ -16,6 +16,7 @@
   let syncStatus = { mode: syncConfig.gistId && syncConfig.token ? 'idle' : 'local', text: syncConfig.gistId ? 'Ready' : 'Local' };
 
   let screen = 'bar';
+  let heroOverrideId = '';
   let loggingBeanId = null;
   let logDraft = null;
   let showAdjust = false;
@@ -28,15 +29,27 @@
   let toastTimer = null;
   let syncTimer = null;
   let syncInFlight = false;
+  let syncPending = false;
+  let syncDirty = false;
   let lastVisibilitySyncMs = 0;
   let wakeLockRef = null;
+  let idleTimer = null;
+  let standbyClockInterval = null;
+  let pendingPairingPayload = null;
+  let aiAbortController = null;
 
   let bagDraft = createEmptyBagDraft();
   let bagScanState = createEmptyBagScanState();
   let aiKeyDraft = aiConfig.apiKey || '';
   let aiKeyError = '';
+  let syncGistDraft = syncConfig.gistId || '';
+  let syncTokenDraft = syncConfig.token || '';
   let aiChat = { open: false, beanId: '', threadsByBean: {}, loading: false, streamingText: '', pendingShotByBean: {}, error: '', lastFailedPrompt: '' };
   let tipModalOpen = false;
+
+  window.__espressoHasDraft = function () {
+    return screen === 'log' || screen === 'newbag' || Boolean(aiChat && aiChat.open);
+  };
   const AI_STARTER_CHIPS_BEAN = ['Runs too fast', 'Tastes sour', 'Bitter / woody finish', 'Dial for milk'];
   const AI_STARTER_CHIPS_ALL = ['Compare my active beans', 'Decaf dial-in tips', 'Which bean for milk?', 'Why do thawed beans speed up?'];
 
@@ -78,6 +91,7 @@
       process: 'Washed',
       density: 'Standard',
       roastDate: todayIso,
+      storage: 'thawed',
       frozen: true,
       restedBeforeFreeze: 4,
       thawedDate: todayIso,
@@ -94,12 +108,109 @@
     };
   }
 
+  function sanitizeBean(raw) {
+    if (!raw || typeof raw !== 'object') return null;
+    const id = typeof raw.id === 'string' && raw.id.trim() ? raw.id.trim().slice(0, 80) : '';
+    if (!id) return null;
+    const storage = D.beanStorageMode(raw);
+    const slotNum = Number(raw.slot);
+    const slot = Number.isFinite(slotNum) && slotNum >= 1 && slotNum <= 3 ? Math.round(slotNum) : 0;
+    const temp = D.TEMPS.includes(raw.temp) ? raw.temp : 'Med';
+    const roast = D.ROASTS.includes(raw.roast) ? raw.roast : 'Med';
+    const process = D.PROCESSES.includes(raw.process) ? raw.process : 'Washed';
+    const yMin = D.clamp(Math.round(Number(raw.targetYieldMin) || 34), 15, 70);
+    const yMax = D.clamp(Math.round(Number(raw.targetYieldMax) || Math.max(yMin, 38)), yMin, 70);
+    const tMin = D.clamp(Math.round(Number(raw.targetTimeMin) || 25), 5, 70);
+    const tMax = D.clamp(Math.round(Number(raw.targetTimeMax) || Math.max(tMin, 29)), tMin, 70);
+    return {
+      ...raw,
+      id,
+      name: String(raw.name || 'Unnamed bag').slice(0, 80),
+      subtitle: String(raw.subtitle || '').slice(0, 80),
+      roast,
+      process,
+      decaf: Boolean(raw.decaf),
+      density: raw.density === 'High-Alt' ? 'High-Alt' : 'Standard',
+      storage,
+      frozen: storage !== 'fresh',
+      restedBeforeFreeze: D.clamp(Math.round(Number(raw.restedBeforeFreeze) || 0), 0, 120),
+      slot,
+      grind: D.clamp(Math.round(Number(raw.grind) || 10), 1, 25),
+      temp,
+      strength: D.clamp(Math.round(Number(raw.strength) || 3), 1, 3),
+      dose: D.clamp(Math.round((Number(raw.dose) || 18) * 2) / 2, 14, 24),
+      targetYieldMin: yMin,
+      targetYieldMax: yMax,
+      targetTimeMin: tMin,
+      targetTimeMax: tMax,
+      manualStop: Boolean(raw.manualStop),
+      notes: String(raw.notes || '').slice(0, 500),
+      coachCue: String(raw.coachCue || '').slice(0, 240)
+    };
+  }
+
+  function sanitizeShot(raw) {
+    if (!raw || typeof raw !== 'object') return null;
+    const id = typeof raw.id === 'string' && raw.id.trim() ? raw.id.trim().slice(0, 80) : '';
+    const beanId = typeof raw.beanId === 'string' && raw.beanId.trim() ? raw.beanId.trim().slice(0, 80) : '';
+    if (!id || !beanId) return null;
+    return {
+      ...raw,
+      id,
+      beanId,
+      beanName: String(raw.beanName || '').slice(0, 80),
+      grind: D.clamp(Math.round(Number(raw.grind) || 10), 1, 25),
+      temp: D.TEMPS.includes(raw.temp) ? raw.temp : 'Med',
+      strength: D.clamp(Math.round(Number(raw.strength) || 3), 1, 3),
+      dose: D.clamp(Math.round((Number(raw.dose) || 18) * 2) / 2, 14, 24),
+      yieldG: D.clamp(Math.round(Number(raw.yieldG) || 36), 10, 100),
+      timeS: D.clamp(Math.round(Number(raw.timeS) || 27), 5, 70),
+      tasteLevel: D.clamp(Math.round(Number(raw.tasteLevel) || 3), 1, 5),
+      verdict: D.clamp(Math.round(Number(raw.verdict) || 3), 1, 5),
+      tags: Array.isArray(raw.tags) ? raw.tags.map(t => String(t).slice(0, 32)).slice(0, 10) : [],
+      at: String(raw.at || '').slice(0, 32),
+      createdAt: typeof raw.createdAt === 'string' ? raw.createdAt.slice(0, 40) : '',
+      advice: String(raw.advice || '').slice(0, 300)
+    };
+  }
+
+  function sanitizeStatePayload(raw) {
+    if (!raw || typeof raw !== 'object' || !Array.isArray(raw.beans) || !Array.isArray(raw.shots)) return null;
+    const beans = raw.beans.map(sanitizeBean).filter(Boolean);
+    const shots = raw.shots.map(sanitizeShot).filter(Boolean);
+    return {
+      ...D.cloneSeedState(),
+      ...raw,
+      theme: raw.theme === 'dark' ? 'dark' : 'light',
+      defaultDose: D.clamp(Math.round((Number(raw.defaultDose) || 18) * 2) / 2, 14, 24),
+      idleMinutes: [0, 5, 10, 15, 30].includes(Number(raw.idleMinutes)) ? Number(raw.idleMinutes) : 10,
+      soundHaptics: raw.soundHaptics !== false,
+      todOverride: raw.todOverride && D.TOD_META[raw.todOverride] ? raw.todOverride : '',
+      beans,
+      shots
+    };
+  }
+
+  function enforceUniqueSlots(beans) {
+    const out = beans.map(b => ({ ...b }));
+    for (let slot = 1; slot <= 3; slot++) {
+      const matches = out.filter(b => b.slot === slot);
+      if (matches.length <= 1) continue;
+      matches.sort((a, b) => (Date.parse(b.updatedAt || 0) || 0) - (Date.parse(a.updatedAt || 0) || 0));
+      for (let i = 1; i < matches.length; i++) {
+        matches[i].slot = 0;
+      }
+    }
+    return out;
+  }
+
   function loadState() {
     try {
       const raw = localStorage.getItem(STORAGE_KEY);
       if (raw) {
-        const parsed = JSON.parse(raw);
-        if (parsed && Array.isArray(parsed.beans) && Array.isArray(parsed.shots) && parsed.beans.length > 0) {
+        const parsed = sanitizeStatePayload(JSON.parse(raw));
+        if (parsed && parsed.beans.length > 0) {
+          parsed.beans = enforceUniqueSlots(parsed.beans);
           return parsed;
         }
       }
@@ -109,9 +220,12 @@
 
   function saveState() {
     state.updatedAt = new Date().toISOString();
+    syncDirty = true;
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
-    } catch (e) {}
+    } catch (e) {
+      showToast('Warning: device storage is full; export a JSON backup');
+    }
     scheduleAutoSync();
   }
 
@@ -160,24 +274,39 @@
       const h = location.hash || '';
       if (!h.startsWith('#pair=')) return false;
       const decoded = decodePairingPayload(h.slice(6));
-      if (!decoded) return false;
-      syncConfig.gistId = decoded.gistId;
-      syncConfig.token = decoded.token;
-      saveSyncConfig();
-      if (decoded.apiKey) {
-        aiConfig = AI.saveConfig({
-          apiKey: decoded.apiKey,
-          model: decoded.model || '',
-          fallbackModel: '',
-          availableModels: []
-        });
-        aiKeyDraft = decoded.apiKey;
-        aiKeyStatus = { mode: 'ok', text: aiConfig.model || 'Paired key' };
-      }
       history.replaceState(null, '', location.pathname + location.search);
+      if (!decoded) return false;
+      pendingPairingPayload = decoded;
       return true;
     } catch (e) {}
     return false;
+  }
+
+  function openPairingConfirmModal() {
+    if (!pendingPairingPayload) return;
+    const p = pendingPairingPayload;
+    const maskedGist = p.gistId.length > 10 ? `${p.gistId.slice(0, 6)}...${p.gistId.slice(-4)}` : p.gistId;
+    showModal(`
+      <div class="modal-card">
+        <div class="modal-head">
+          <div>
+            <div style="font-size:11px;color:var(--slate);font-weight:600;">Device pairing request</div>
+            <div style="font-size:16px;font-weight:600;">Pair to Gist ${esc(maskedGist)}?</div>
+          </div>
+          <button class="btn sm" onclick="window.__app.cancelPairing()">Cancel</button>
+        </div>
+        <p style="font-size:12.5px;color:var(--slate);line-height:1.45;">
+          Confirming will replace your current GitHub Gist sync settings on this device${p.apiKey ? ' and save the included Gemini API key' : ''}, then sync immediately.
+        </p>
+        <p style="font-size:11px;color:var(--muted);line-height:1.35;">
+          Only confirm if you generated this pairing link yourself.
+        </p>
+        <div style="display:flex;justify-content:flex-end;gap:8px;">
+          <button class="btn sm" onclick="window.__app.cancelPairing()">Cancel</button>
+          <button class="btn sm primary" onclick="window.__app.confirmPairing()">Confirm &amp; Sync</button>
+        </div>
+      </div>
+    `);
   }
 
   async function requestWakeLock() {
@@ -216,7 +345,8 @@
       .replace(/&/g, '&amp;')
       .replace(/</g, '&lt;')
       .replace(/>/g, '&gt;')
-      .replace(/"/g, '&quot;');
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
   }
 
   let audioCtx = null;
@@ -224,7 +354,7 @@
     const AC = window.AudioContext || window.webkitAudioContext;
     if (!AC) return null;
     if (!audioCtx) audioCtx = new AC();
-    if (audioCtx.state === 'suspended') audioCtx.resume();
+    if (audioCtx.state === 'suspended') audioCtx.resume().catch(() => {});
     return audioCtx;
   }
 
@@ -276,6 +406,7 @@
     const cur = state.todOverride || 'auto';
     const next = order[(order.indexOf(cur) + 1) % order.length];
     state.todOverride = next === 'auto' ? '' : next;
+    heroOverrideId = '';
     saveState();
     render();
     showToast(state.todOverride ? `Previewing ${D.TOD_META[state.todOverride].label}` : 'Time-of-day set to Auto');
@@ -291,8 +422,21 @@
 
   function todBean() {
     const act = activeBeans();
+    if (heroOverrideId) {
+      const overridden = act.find(b => b.id === heroOverrideId);
+      if (overridden) return overridden;
+      heroOverrideId = '';
+    }
     const targetSlot = D.TOD_META[currentTodKey()].slot;
     return act.find(b => b.slot === targetSlot) || act[0];
+  }
+
+  function beanAgeText(bean) {
+    const mode = D.beanStorageMode(bean);
+    const age = D.effectiveAge(bean);
+    if (mode === 'frozen_dosing') return `Frozen · ${age} d`;
+    if (mode === 'thawed') return `Thawed · ${age} d`;
+    return `${age} d`;
   }
 
   function findBean(id) {
@@ -306,7 +450,8 @@
     return `<span class="temp-pill temp-${cls} ${sizeClass || ''}">${I.tempIcon(t, icoSize)}<span>${esc(t)} temp</span></span>`;
   }
 
-  function mergeRemoteData(localData, remoteData) {
+  function mergeRemoteData(localData, remoteDataRaw) {
+    const remoteData = sanitizeStatePayload(remoteDataRaw);
     if (!remoteData || !Array.isArray(remoteData.beans)) return localData;
     const beanMap = new Map();
     for (const b of localData.beans) beanMap.set(b.id, b);
@@ -320,14 +465,15 @@
         if (rt >= lt) beanMap.set(rb.id, rb);
       }
     }
+    const mergedBeans = enforceUniqueSlots(Array.from(beanMap.values()));
     const shotMap = new Map();
     for (const s of localData.shots || []) shotMap.set(s.id, s);
     for (const rs of remoteData.shots || []) {
       if (!shotMap.has(rs.id)) shotMap.set(rs.id, rs);
     }
     const mergedShots = Array.from(shotMap.values()).sort((a, b) => {
-      const da = String(a.at || '');
-      const db = String(b.at || '');
+      const da = String(a.createdAt || a.at || '');
+      const db = String(b.createdAt || b.at || '');
       return db.localeCompare(da);
     });
     const useRemoteMeta = (Date.parse(remoteData.updatedAt || 0) || 0) > (Date.parse(localData.updatedAt || 0) || 0);
@@ -336,7 +482,7 @@
       updatedAt: new Date().toISOString(),
       defaultDose: useRemoteMeta && remoteData.defaultDose ? remoteData.defaultDose : localData.defaultDose,
       lastPulledBeanId: useRemoteMeta && remoteData.lastPulledBeanId ? remoteData.lastPulledBeanId : localData.lastPulledBeanId,
-      beans: Array.from(beanMap.values()),
+      beans: mergedBeans,
       shots: mergedShots
     };
   }
@@ -350,7 +496,10 @@
       }
       return;
     }
-    if (syncInFlight) return;
+    if (syncInFlight) {
+      syncPending = true;
+      return;
+    }
     syncInFlight = true;
     syncStatus = { mode: 'syncing', text: 'Syncing' };
     renderTopbar();
@@ -384,16 +533,22 @@
       if (!patchRes.ok) throw new Error(`PATCH ${patchRes.status}`);
       syncConfig.lastSyncedAt = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
       saveSyncConfig();
+      syncDirty = false;
       syncStatus = { mode: 'synced', text: `Synced ${syncConfig.lastSyncedAt}` };
       lastVisibilitySyncMs = Date.now();
       if (!silent) showToast('Synced with private GitHub Gist');
       render();
     } catch (err) {
+      syncDirty = true;
       syncStatus = { mode: 'error', text: 'Offline' };
       if (!silent) showToast(`Sync failed (${err.message || 'network'}) - working offline`);
       renderTopbar();
     } finally {
       syncInFlight = false;
+      if (syncPending) {
+        syncPending = false;
+        setTimeout(() => syncWithGist(true), 250);
+      }
     }
   }
 
@@ -424,6 +579,9 @@
         </button>
         <button class="nav-btn desktop-only ${screen === 'shelf' ? 'active' : ''}" onclick="window.__app.go('shelf')">
           ${I.uiIcon('layers', 14)}<span>Shelf (${shelfCount})</span>
+        </button>
+        <button class="nav-btn desktop-only ${screen === 'history' ? 'active' : ''}" onclick="window.__app.openHistory('all')" title="Shot history">
+          ${I.uiIcon('clock', 14)}<span>History</span>
         </button>
         <button class="nav-btn desktop-only ${screen === 'standby' ? 'active' : ''}" onclick="window.__app.go('standby')">
           ${I.uiIcon('moon', 14)}<span>Standby</span>
@@ -466,10 +624,11 @@
     const lastBean = findBean(state.lastPulledBeanId);
     const slotNames = { 1: 'Morning', 2: 'Afternoon', 3: 'Evening' };
 
-    const heroAge = D.effectiveAge(hero);
-    const heroAgeLabel = hero.frozen ? `Thawed · ${heroAge} d` : `${heroAge} d`;
+    const heroAgeLabel = beanAgeText(hero);
     const ghostGrind = lastBean && lastBean.id !== hero.id ? Number(lastBean.grind) : null;
     const grindChanged = ghostGrind != null && ghostGrind !== Number(hero.grind);
+    const needsPurge = grindChanged && Math.abs(ghostGrind - Number(hero.grind)) >= 3;
+    const recentHeroShots = state.shots.filter(s => s.beanId === hero.id).slice(0, 3);
     const dailyTip = T.currentTipForBean(hero);
 
     return `
@@ -477,22 +636,22 @@
         <article class="hero-card" style="--active-slot: ${hero.slot === 3 ? 'var(--hero-slot-3)' : `var(--slot-${hero.slot})`};">
           <div style="display:flex;flex-direction:column;gap:6px;">
             <div class="hero-kicker-row">
-              <span class="hero-kicker"><span class="live-dot"></span>Up next &middot; ${slotNames[hero.slot]}</span>
+              <span class="hero-kicker"><span class="live-dot"></span>${heroOverrideId ? 'Selected' : 'Up next'} &middot; ${slotNames[hero.slot]}</span>
               ${I.roastPips(hero.roast)}
             </div>
             <div class="hero-title-row">
-              <div class="hero-id" onclick="window.__app.editBean('${hero.id}')" title="Tap to edit recipe or swap">
+              <button type="button" class="hero-id" onclick="window.__app.editBean('${esc(hero.id)}')" title="Tap to edit recipe or swap">
                 <div class="hero-name">${esc(hero.name)}</div>
                 <div class="hero-sub num">
-                  <span>${esc(hero.roast)}${hero.subtitle ? ' · ' + esc(hero.subtitle) : ''} · ${heroAgeLabel}</span>
+                  <span>${esc(hero.roast)}${hero.subtitle ? ' · ' + esc(hero.subtitle) : ''} · ${esc(heroAgeLabel)}</span>
                   ${hero.decaf ? `<span class="decaf-stamp">Decaf</span>` : ''}
                 </div>
-              </div>
+              </button>
               <div class="hero-actions">
-                <button class="ask-hero-btn" onclick="window.__app.openAiChat('${hero.id}')" title="Troubleshoot with Barista AI">
+                <button class="ask-hero-btn" onclick="window.__app.openAiChat('${esc(hero.id)}')" title="Troubleshoot with Barista AI">
                   ${I.uiIcon('sparkle', 13)}<span>Ask AI</span>
                 </button>
-                <button class="edit-hero-btn" onclick="window.__app.editBean('${hero.id}')" title="Edit bean settings">
+                <button class="edit-hero-btn" onclick="window.__app.editBean('${esc(hero.id)}')" title="Edit bean settings" aria-label="Edit bean settings">
                   ${I.uiIcon('edit', 14)}
                 </button>
               </div>
@@ -510,21 +669,34 @@
               <div class="hero-spec-stack">
                 ${tempPillHtml(hero.temp, 'hero')}
                 <span class="strength-pill">${I.strengthBars(hero.strength, false, 14)}<span>${D.strengthLabel(hero.strength)} strength</span></span>
+                ${needsPurge ? `<span class="purge-chip">Purge ~2 g</span>` : ''}
               </div>
             </div>
             <div class="hero-mod-strip num">
               <div class="mod-cell">
-                <span class="mod-lbl">OUT</span>
+                <span class="mod-lbl">OUT ${hero.manualStop ? `<span class="manual-stop-badge">MANUAL STOP</span>` : ''}</span>
                 <span class="mod-val">${D.formatYieldTarget(hero)}</span>
               </div>
               <div class="mod-cell">
-                <span class="mod-lbl">TIME</span>
+                <span class="mod-lbl">FIRST-DROP TIME</span>
                 <span class="mod-val">${D.formatTimeTarget(hero)}</span>
               </div>
             </div>
           </div>
 
-          <button class="btn primary full hero-cta" onclick="window.__app.openLogger('${hero.id}')">
+          ${hero.coachCue ? `<div class="hero-cue-strip">${esc(hero.coachCue)}</div>` : ''}
+
+          ${recentHeroShots.length > 0 ? `
+            <button type="button" class="hero-recent-strip num" onclick="window.__app.openHistory('${esc(hero.id)}')" title="View shot history">
+              ${recentHeroShots.map(s => {
+                const ratio = D.calcRatio(s.yieldG, s.dose || hero.dose);
+                const flow = D.calcFlowRate(s.yieldG, s.timeS);
+                return `<span class="recent-shot-item v${s.verdict}">#${s.grind} ${s.yieldG}g/${s.timeS}s${ratio ? ' ' + ratio : ''}${flow != null ? ' ' + flow.toFixed(1) + 'g/s' : ''}</span>`;
+              }).join('<span class="recent-sep">&rsaquo;</span>')}
+            </button>
+          ` : ''}
+
+          <button class="btn primary full hero-cta" onclick="window.__app.openLogger('${esc(hero.id)}')">
             ${I.uiIcon('timer', 15)}
             <span>Log shot</span>
           </button>
@@ -541,30 +713,35 @@
           <div class="section-divider-lbl">Other slots today</div>
           ${others.map(b => {
             const changes = D.computeSwitchChanges(lastBean, b);
-            const age = D.effectiveAge(b);
             const isDialed = b.lastShot && b.lastShot.verdict === 5;
-            const bAgeText = b.frozen ? `Thawed · ${age} d` : `${age} d`;
+            const bAgeText = beanAgeText(b);
             return `
               <article class="rail-card" style="--slot-color: var(--slot-${b.slot});">
                 <div class="rail-top">
-                  <div class="rail-id" onclick="window.__app.editBean('${b.id}')" title="Tap to edit recipe or swap">
+                  <button type="button" class="rail-id" onclick="window.__app.promoteHero('${esc(b.id)}')" title="Tap to focus this bean in hero view">
                     <div class="rail-kicker">${slotNames[b.slot]}</div>
                     <div class="rail-name">${esc(b.name)}</div>
                     <div class="rail-sub num">
-                      <span>${esc(b.roast)} · ${bAgeText}</span>
+                      <span>${esc(b.roast)} · ${esc(bAgeText)}</span>
                       ${b.decaf ? `<span class="decaf-stamp">Decaf</span>` : ''}
                       ${I.roastPips(b.roast)}
                     </div>
-                  </div>
-                  <div class="rail-dial-box">
-                    <span class="rail-dial-lbl">DIAL</span>
-                    <span class="rail-dial-num num">${b.grind}</span>
+                  </button>
+                  <div class="rail-right-col">
+                    <button type="button" class="rail-edit-btn" onclick="window.__app.editBean('${esc(b.id)}')" title="Edit ${esc(b.name)}" aria-label="Edit ${esc(b.name)}">
+                      ${I.uiIcon('edit', 12)}
+                    </button>
+                    <div class="rail-dial-box">
+                      <span class="rail-dial-lbl">DIAL</span>
+                      <span class="rail-dial-num num">${b.grind}</span>
+                    </div>
                   </div>
                 </div>
 
                 <div class="rail-meta">
                   ${tempPillHtml(b.temp, 'compact')}
                   <span><strong>${D.formatYieldTarget(b)}</strong></span>
+                  ${b.manualStop ? `<span class="manual-stop-badge compact">MANUAL</span>` : ''}
                   <span>&middot;</span>
                   <span><strong>${D.formatTimeTarget(b)}</strong></span>
                 </div>
@@ -573,7 +750,7 @@
                   ${changes.length > 0
                     ? `<span class="diff-chip">${esc(changes.map(c => c.text).join(' · '))}</span>`
                     : `<span class="dialed-chip">${isDialed ? 'Locked in 5/5' : 'Current dial'}</span>`}
-                  <button class="btn rail-cta" onclick="window.__app.openLogger('${b.id}')">Log shot</button>
+                  <button class="btn rail-cta" onclick="window.__app.openLogger('${esc(b.id)}')">Log shot</button>
                 </div>
               </article>
             `;
@@ -619,39 +796,58 @@
     `;
   }
 
+  function formatLiveTelemetry(d) {
+    if (!d) return '';
+    const ratio = D.calcRatio(d.yieldG, d.dose);
+    const flow = D.calcFlowRate(d.yieldG, d.timeS);
+    return `${ratio || '1:--'} &middot; ${flow != null ? flow.toFixed(2) + ' g/s' : '-- g/s'} post-drip`;
+  }
+
+  function updateLiveTelemetry() {
+    const el = document.getElementById('liveTelemetryPill');
+    if (el && logDraft) el.innerHTML = formatLiveTelemetry(logDraft);
+  }
+
+  function updateWheelVisual(field, v) {
+    const vp = document.querySelector(`.wheel-viewport[data-wheel="${field}"]`);
+    if (!vp) return;
+    const min = Number(vp.dataset.min);
+    const stepPx = 19;
+    const strip = vp.querySelector('.wheel-strip');
+    if (!strip) return;
+    vp.dataset.val = String(v);
+    const offset = -((v - min) * stepPx + 9.5);
+    strip.style.transform = `translateX(${offset}px)`;
+    const rd = document.getElementById('readout-' + field);
+    if (rd) rd.innerHTML = v + '<span>' + vp.dataset.unit + '</span>';
+    strip.querySelectorAll('.wheel-tick').forEach(t => {
+      const tv = Number(t.dataset.wval);
+      const act = tv === v;
+      t.classList.toggle('active', act);
+      const hasNum = t.querySelector('.tick-num');
+      if (act && !hasNum) {
+        const sp = document.createElement('span');
+        sp.className = 'tick-num num';
+        sp.textContent = tv;
+        t.prepend(sp);
+      } else if (!act && hasNum && tv % 5 !== 0) {
+        hasNum.remove();
+      }
+    });
+    updateLiveTelemetry();
+  }
+
   function bindWheels() {
     const stepPx = 19;
     document.querySelectorAll('.wheel-viewport').forEach(vp => {
       const field = vp.dataset.wheel;
       const min = Number(vp.dataset.min);
       const max = Number(vp.dataset.max);
-      const unit = vp.dataset.unit;
       const strip = vp.querySelector('.wheel-strip');
       let dragging = false;
       let startX = 0;
       let startVal = Number(vp.dataset.val);
       let moved = false;
-
-      function updateVisual(v) {
-        const offset = -((v - min) * stepPx + 9.5);
-        strip.style.transform = `translateX(${offset}px)`;
-        const rd = document.getElementById('readout-' + field);
-        if (rd) rd.innerHTML = v + '<span>' + unit + '</span>';
-        strip.querySelectorAll('.wheel-tick').forEach(t => {
-          const tv = Number(t.dataset.wval);
-          const act = tv === v;
-          t.classList.toggle('active', act);
-          const hasNum = t.querySelector('.tick-num');
-          if (act && !hasNum) {
-            const sp = document.createElement('span');
-            sp.className = 'tick-num num';
-            sp.textContent = tv;
-            t.prepend(sp);
-          } else if (!act && hasNum && tv % 5 !== 0) {
-            hasNum.remove();
-          }
-        });
-      }
 
       vp.onpointerdown = (e) => {
         ensureAudio();
@@ -670,7 +866,7 @@
         if (nextV !== logDraft[field]) {
           logDraft[field] = nextV;
           triggerTickHaptic(nextV % 5 === 0, false);
-          updateVisual(nextV);
+          updateWheelVisual(field, nextV);
         }
       };
       vp.onpointerup = (e) => {
@@ -684,7 +880,7 @@
             if (tv !== logDraft[field]) {
               logDraft[field] = tv;
               triggerTickHaptic(tv % 5 === 0, true);
-              updateVisual(tv);
+              updateWheelVisual(field, tv);
             }
           }
         }
@@ -697,7 +893,7 @@
         if (nextV !== logDraft[field]) {
           logDraft[field] = nextV;
           triggerTickHaptic(nextV % 5 === 0, false);
-          updateVisual(nextV);
+          updateWheelVisual(field, nextV);
         }
       };
     });
@@ -707,10 +903,13 @@
     const bean = findBean(loggingBeanId) || todBean();
     const d = logDraft;
     const timerBtnHtml = `
-      <button id="timerBtn" class="timer-pill ${timerRunning ? 'running' : ''}" onclick="window.__app.toggleTimer()">
-        ${I.uiIcon('timer', 12)}
-        <span>${timerRunning ? 'Stop (' + (timerElapsedMs / 1000).toFixed(1) + 's)' : 'Start timer'}</span>
-      </button>
+      <span class="timer-controls">
+        <button id="timerBtn" class="timer-pill ${timerRunning ? 'running' : ''}" onclick="window.__app.toggleTimer()">
+          ${I.uiIcon('timer', 12)}
+          <span>${timerRunning ? 'Stop (' + (timerElapsedMs / 1000).toFixed(1) + 's)' : (timerElapsedMs > 0 ? 'Resume' : 'Timer')}</span>
+        </button>
+        ${!timerRunning && timerElapsedMs > 0 ? `<button class="timer-reset-btn" onclick="window.__app.resetTimer()" title="Reset timer">Reset</button>` : ''}
+      </span>
     `;
 
     return `
@@ -720,19 +919,20 @@
             <button class="back-btn" onclick="window.__app.go('bar')">${I.uiIcon('chevronLeft', 15)}<span>Bar</span></button>
             <span class="sub-title">${esc(bean.name)}</span>
           </div>
-          <span class="sub-meta num">Target ${D.formatYieldTarget(bean)} in ${D.formatTimeTarget(bean)}</span>
+          <span class="sub-meta num">Target ${D.formatYieldTarget(bean)} &middot; ${D.formatTimeTarget(bean)} first-drop</span>
         </div>
 
         <div class="logger-grid">
           <div class="logger-left">
             ${renderWheelHtml('yieldG', 20, 65, d.yieldG, 'g', 'Yield out')}
-            ${renderWheelHtml('timeS', 12, 50, d.timeS, 's', 'First-drop time', timerBtnHtml)}
+            ${renderWheelHtml('timeS', 5, 70, d.timeS, 's', 'First-drop time', timerBtnHtml)}
+            <div class="live-telemetry-pill num" id="liveTelemetryPill">${formatLiveTelemetry(d)}</div>
 
             <div class="inline-row">
               <span class="field-label">Grind dial</span>
               <div class="stepper-ctrl">
                 <button class="step-btn" onclick="window.__app.stepLog('grind', -1)">&minus;</button>
-                <span class="step-val num">${d.grind}</span>
+                <span class="step-val num" id="logGrindVal">${d.grind}</span>
                 <button class="step-btn" onclick="window.__app.stepLog('grind', 1)">+</button>
               </div>
             </div>
@@ -764,7 +964,7 @@
                   <span style="font-size:12px;color:var(--slate);">Dose</span>
                   <div class="seg-group">
                     <button onclick="window.__app.stepLog('dose', -0.5)">&minus;</button>
-                    <span style="padding:5px 10px;font-size:12px;font-weight:600;" class="num">${Number(d.dose).toFixed(1)} g</span>
+                    <span style="padding:5px 10px;font-size:12px;font-weight:600;" class="num" id="logDoseVal">${Number(d.dose).toFixed(1)} g</span>
                     <button onclick="window.__app.stepLog('dose', 0.5)">+</button>
                   </div>
                 </div>
@@ -894,17 +1094,24 @@
               <div class="field">
                 <label>Storage</label>
                 <div class="pill-row">
-                  <button class="pill-opt ${bagDraft.frozen ? 'on' : ''}" onclick="window.__app.setBag('frozen', true)">Thawed</button>
-                  <button class="pill-opt ${!bagDraft.frozen ? 'on' : ''}" onclick="window.__app.setBag('frozen', false)">Fresh</button>
+                  <button class="pill-opt ${D.beanStorageMode(bagDraft) === 'fresh' ? 'on' : ''}" onclick="window.__app.setBagStorage('fresh')">Fresh</button>
+                  <button class="pill-opt ${D.beanStorageMode(bagDraft) === 'thawed' ? 'on' : ''}" onclick="window.__app.setBagStorage('thawed')">Thawed</button>
+                  <button class="pill-opt ${D.beanStorageMode(bagDraft) === 'frozen_dosing' ? 'on' : ''}" onclick="window.__app.setBagStorage('frozen_dosing')">Frozen</button>
                 </div>
               </div>
-              ${bagDraft.frozen ? `
+              ${D.beanStorageMode(bagDraft) === 'thawed' ? `
                 <div class="field">
                   <label>Thawed date</label>
                   <input type="date" value="${esc(bagDraft.thawedDate)}" onchange="window.__app.setBag('thawedDate', this.value)">
                 </div>
               ` : ''}
-              <div class="field ${bagDraft.frozen ? '' : 'full'}">
+              ${D.beanStorageMode(bagDraft) !== 'fresh' ? `
+                <div class="field">
+                  <label>Rested pre-freeze (d)</label>
+                  <input type="number" min="0" max="60" value="${Number(bagDraft.restedBeforeFreeze) || 0}" onchange="window.__app.setBag('restedBeforeFreeze', Math.max(0, Number(this.value) || 0))">
+                </div>
+              ` : ''}
+              <div class="field ${D.beanStorageMode(bagDraft) === 'fresh' ? 'full' : ''}">
                 <label>Assign to</label>
                 <select onchange="window.__app.setBag('targetSlot', Number(this.value))">
                   ${active.map(a => `<option value="${a.slot}" ${bagDraft.targetSlot === a.slot ? 'selected' : ''}>Slot ${a.slot} (replaces ${esc(a.name)})</option>`).join('')}
@@ -1002,7 +1209,7 @@
                   ${I.roastPips(b.roast)}
                 </div>
                 <div class="list-sub num">
-                  <span>${esc(b.roast)}${b.frozen ? ' · Thawed' : ''}</span>
+                  <span>${esc(b.roast)}${D.beanStorageMode(b) === 'frozen_dosing' ? ' · Frozen' : (D.beanStorageMode(b) === 'thawed' ? ' · Thawed' : '')}</span>
                   <span>· Dial <strong>${b.grind}</strong></span>
                   ${tempPillHtml(b.temp, 'compact')}
                   ${I.strengthBars(b.strength, true, 12)}
@@ -1011,8 +1218,8 @@
                 ${b.notes ? `<div class="list-advice">${esc(b.notes)}</div>` : ''}
               </div>
               <div style="display:flex;gap:5px;flex-wrap:wrap;">
-                <button class="btn sm" onclick="window.__app.editBean('${b.id}')">Edit</button>
-                ${active.map(a => `<button class="btn sm" onclick="window.__app.swapShelfIntoSlot('${b.id}', ${a.slot})">Slot ${a.slot}</button>`).join('')}
+                <button class="btn sm" onclick="window.__app.editBean('${esc(b.id)}')">Edit</button>
+                ${active.map(a => `<button class="btn sm" onclick="window.__app.swapShelfIntoSlot('${esc(b.id)}', ${a.slot})">Slot ${a.slot}</button>`).join('')}
               </div>
             </div>
           `).join('')}
@@ -1034,12 +1241,14 @@
           </div>
           <select style="height:26px;border-radius:7px;border:1px solid var(--border);background:var(--card-tint);padding:0 8px;font-size:11.5px;" onchange="window.__app.setHistoryFilter(this.value)">
             <option value="all" ${historyFilter === 'all' ? 'selected' : ''}>All coffees (${state.shots.length})</option>
-            ${state.beans.map(b => `<option value="${b.id}" ${historyFilter === b.id ? 'selected' : ''}>${esc(b.name)}</option>`).join('')}
+            ${state.beans.map(b => `<option value="${esc(b.id)}" ${historyFilter === b.id ? 'selected' : ''}>${esc(b.name)}</option>`).join('')}
           </select>
         </div>
         <div class="scroll-list">
           ${list.map(s => {
             const tLabel = (D.TASTE_LEVELS.find(x => x.id === s.tasteLevel) || {}).short || 'Balanced';
+            const ratio = D.calcRatio(s.yieldG, s.dose || state.defaultDose);
+            const flow = D.calcFlowRate(s.yieldG, s.timeS);
             return `
               <div class="list-card">
                 <div class="list-main">
@@ -1051,11 +1260,14 @@
                   <div class="list-advice">${esc(s.advice)}</div>
                 </div>
                 <div class="list-right num">
-                  <div style="display:flex;align-items:center;gap:6px;">
+                  <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;justify-content:flex-end;">
                     ${tempPillHtml(s.temp, 'compact')}
                     <span class="mono" style="font-size:12px;font-weight:600;">Dial ${s.grind}, ${s.yieldG} g in ${s.timeS} s</span>
                   </div>
-                  <div style="font-size:11.5px;color:var(--slate);">${esc(tLabel)}, ${s.verdict}/5</div>
+                  <div style="display:flex;align-items:center;gap:8px;font-size:11.5px;color:var(--slate);">
+                    <span>${ratio ? ratio : ''}${flow != null ? ` · ${flow.toFixed(2)} g/s` : ''} · ${esc(tLabel)}, ${s.verdict}/5</span>
+                    <button class="btn sm danger" style="height:24px;padding:0 7px;font-size:10.5px;" onclick="window.__app.deleteShot('${esc(s.id)}')" title="Delete shot">Delete</button>
+                  </div>
                 </div>
               </div>
             `;
@@ -1151,11 +1363,11 @@
               </p>
               <div class="field">
                 <label>Private Gist ID</label>
-                <input id="syncGistId" placeholder="e.g. a1b2c3d4e5..." value="${esc(syncConfig.gistId)}">
+                <input id="syncGistId" placeholder="e.g. a1b2c3d4e5..." value="${esc(syncGistDraft)}" oninput="window.__app.setSyncDraft('gistId', this.value)">
               </div>
               <div class="field">
                 <label>Gist-only Personal Access Token</label>
-                <input id="syncToken" type="password" placeholder="ghp_... (stored locally on this device)" value="${esc(syncConfig.token)}">
+                <input id="syncToken" type="password" placeholder="ghp_... (stored locally on this device)" value="${esc(syncTokenDraft)}" oninput="window.__app.setSyncDraft('token', this.value)">
               </div>
               <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
                 <button class="btn sm primary" onclick="window.__app.saveSync()">Save &amp; Sync</button>
@@ -1198,6 +1410,23 @@
     const hh = String(now.getHours()).padStart(2, '0');
     const mm = String(now.getMinutes()).padStart(2, '0');
     const overlay = document.getElementById('standbyOverlay');
+    if (!next) {
+      overlay.innerHTML = `
+        <div class="standby-left">
+          <div class="standby-clock num">${hh}:${mm}</div>
+          <div class="standby-brand">
+            ${I.brandMark(20)}
+            <span>L's Espresso Bar</span>
+            <span style="color:#7C6E5F;">${esc(todMeta.label)}</span>
+          </div>
+        </div>
+        <div class="standby-right">
+          <div class="standby-bean">No active beans on bar</div>
+          <div class="standby-hint">Tap anywhere to wake</div>
+        </div>
+      `;
+      return;
+    }
     overlay.innerHTML = `
       <div class="standby-left">
         <div class="standby-clock num">${hh}:${mm}</div>
@@ -1222,12 +1451,40 @@
             ${tempPillHtml(next.temp, 'compact')}
             <span>${D.strengthLabel(next.strength)} strength</span>
           </div>
-          <span>${D.formatYieldTarget(next)} in ${D.formatTimeTarget(next)}</span>
+          <span>${D.formatYieldTarget(next)} in ${D.formatTimeTarget(next)} first-drop${next.manualStop ? ' · MANUAL STOP' : ''}</span>
         </div>
         </div>
         <div class="standby-hint">Tap anywhere to wake</div>
       </div>
     `;
+  }
+
+  function syncStandbyClock() {
+    if (standbyClockInterval) {
+      clearInterval(standbyClockInterval);
+      standbyClockInterval = null;
+    }
+    if (screen === 'standby') {
+      standbyClockInterval = setInterval(() => {
+        if (screen === 'standby') renderStandby();
+      }, 15000);
+    }
+  }
+
+  function resetIdleTimer() {
+    if (idleTimer) {
+      clearTimeout(idleTimer);
+      idleTimer = null;
+    }
+    const mins = Number(state.idleMinutes) || 0;
+    if (mins <= 0) return;
+    idleTimer = setTimeout(() => {
+      const modalOpen = !document.getElementById('modalLayer').classList.contains('hidden');
+      if (screen === 'bar' && !modalOpen && !aiChat.open && !timerRunning) {
+        screen = 'standby';
+        render();
+      }
+    }, mins * 60000);
   }
 
   function showModal(html) {
@@ -1236,12 +1493,24 @@
     layer.classList.remove('hidden');
   }
 
+  function abortAiRequest() {
+    if (aiAbortController) {
+      try { aiAbortController.abort(); } catch (e) {}
+      aiAbortController = null;
+    }
+    aiChat.loading = false;
+    aiChat.streamingText = '';
+  }
+
   function closeModal() {
+    if (aiChat.open) abortAiRequest();
     aiChat.open = false;
     tipModalOpen = false;
+    pendingCoach = null;
     const layer = document.getElementById('modalLayer');
     layer.classList.add('hidden');
     layer.innerHTML = '';
+    resetIdleTimer();
   }
 
   function formatInlineMd(text) {
@@ -1251,9 +1520,7 @@
   }
 
   function stripPartialRecipeFence(text) {
-    const s = String(text || '');
-    const idx = s.indexOf('```recipe');
-    return (idx >= 0 ? s.slice(0, idx) : s).trim();
+    return String(text || '').replace(/```(?:r(?:e(?:c(?:i(?:p(?:e)?)?)?)?)?)?[\s\S]*$/i, '').trim();
   }
 
   function formatAiText(raw) {
@@ -1314,6 +1581,9 @@
     const chips = [];
     if (sug.grind != null && Number(sug.grind) !== Number(bean.grind)) {
       chips.push(`Dial ${bean.grind} -> ${sug.grind}`);
+    }
+    if (sug.dose != null && Number(sug.dose) !== Number(bean.dose)) {
+      chips.push(`Dose ${Number(bean.dose).toFixed(1)} -> ${Number(sug.dose).toFixed(1)} g`);
     }
     if (sug.temp && sug.temp !== bean.temp) {
       chips.push(`Temp ${bean.temp} -> ${sug.temp}`);
@@ -1389,7 +1659,7 @@
             <span class="ai-badge-ico">${I.uiIcon('sparkle', 14)}</span>
             <select id="aiBeanSelect" class="ai-bean-select" onchange="window.__app.setAiChatBean(this.value)">
               <option value="" ${!aiChat.beanId ? 'selected' : ''}>General / all beans</option>
-              ${state.beans.map(b => `<option value="${b.id}" ${aiChat.beanId === b.id ? 'selected' : ''}>${esc(b.name)}</option>`).join('')}
+              ${state.beans.map(b => `<option value="${esc(b.id)}" ${aiChat.beanId === b.id ? 'selected' : ''}>${esc(b.name)}</option>`).join('')}
             </select>
           </div>
           <div style="display:flex;gap:5px;flex-shrink:0;">
@@ -1471,7 +1741,8 @@
     const b = findBean(beanId);
     if (!b) return;
     const shelf = shelfBeans();
-    const swapOpts = shelf.map(s => `<option value="${s.id}">${esc(s.name)} (Dial ${s.grind}, ${s.temp})</option>`).join('');
+    const storage = D.beanStorageMode(b);
+    const swapOpts = shelf.map(s => `<option value="${esc(s.id)}">${esc(s.name)} (Dial ${s.grind}, ${s.temp})</option>`).join('');
     showModal(`
       <div class="modal-card">
         <div class="modal-head">
@@ -1482,6 +1753,10 @@
           <button class="btn sm" onclick="window.__app.closeModal()">Close</button>
         </div>
         <div class="form-grid">
+          <div class="field full">
+            <label>Bean name</label>
+            <input id="editName" value="${esc(b.name)}">
+          </div>
           <div class="field">
             <label>Grind dial (1-25)</label>
             <input id="editGrind" type="number" min="1" max="25" value="${b.grind}">
@@ -1511,12 +1786,32 @@
             </div>
           </div>
           <div class="field">
-            <label>Target time (s)</label>
+            <label>Target first-drop time (s)</label>
             <div class="range-pair">
-              <input id="editTimeMin" type="number" min="12" max="55" value="${b.targetTimeMin}">
+              <input id="editTimeMin" type="number" min="5" max="70" value="${b.targetTimeMin}">
               <span class="range-dash">to</span>
-              <input id="editTimeMax" type="number" min="12" max="55" value="${b.targetTimeMax}">
+              <input id="editTimeMax" type="number" min="5" max="70" value="${b.targetTimeMax}">
             </div>
+          </div>
+          <div class="field">
+            <label>Roast date</label>
+            <input id="editRoastDate" type="date" value="${esc(b.roastDate || '')}">
+          </div>
+          <div class="field">
+            <label>Storage mode</label>
+            <select id="editStorage">
+              <option value="fresh" ${storage === 'fresh' ? 'selected' : ''}>Fresh</option>
+              <option value="thawed" ${storage === 'thawed' ? 'selected' : ''}>Thawed</option>
+              <option value="frozen_dosing" ${storage === 'frozen_dosing' ? 'selected' : ''}>Frozen-dosing</option>
+            </select>
+          </div>
+          <div class="field">
+            <label>Thawed date</label>
+            <input id="editThawedDate" type="date" value="${esc(b.thawedDate || '')}">
+          </div>
+          <div class="field">
+            <label>Rested pre-freeze (d)</label>
+            <input id="editRested" type="number" min="0" max="60" value="${Number(b.restedBeforeFreeze) || 0}">
           </div>
           <div class="field full" style="flex-direction:row;align-items:center;justify-content:space-between;padding:4px 0;">
             <label for="editManualStop" style="font-size:12.5px;color:var(--ink);">Manual stop on scale</label>
@@ -1531,12 +1826,15 @@
           <div style="display:flex;gap:8px;align-items:center;padding-top:8px;border-top:1px solid var(--border);">
             <span style="font-size:11.5px;color:var(--slate);white-space:nowrap;">Swap with shelf:</span>
             <select id="swapTargetId" style="flex:1;height:32px;border-radius:8px;border:1px solid var(--border);background:var(--card-tint);padding:0 8px;font-size:12px;">${swapOpts}</select>
-            <button class="btn sm" onclick="window.__app.swapSlot('${b.id}')">${I.uiIcon('swap', 13)}<span>Swap</span></button>
+            <button class="btn sm" onclick="window.__app.swapSlot('${esc(b.id)}')">${I.uiIcon('swap', 13)}<span>Swap</span></button>
           </div>
         ` : ''}
-        <div style="display:flex;justify-content:space-between;gap:8px;align-items:center;">
-          <button class="btn sm" onclick="window.__app.openHistory('${b.id}')">${I.uiIcon('clock', 13)}<span>Shot history</span></button>
-          <button class="btn primary" onclick="window.__app.saveBeanEdit('${b.id}')">Save changes</button>
+        <div style="display:flex;justify-content:space-between;gap:8px;align-items:center;flex-wrap:wrap;">
+          <div style="display:flex;gap:6px;align-items:center;">
+            <button class="btn sm" onclick="window.__app.openHistory('${esc(b.id)}')">${I.uiIcon('clock', 13)}<span>Shot history</span></button>
+            <button class="btn sm danger" onclick="window.__app.deleteBean('${esc(b.id)}')">Delete</button>
+          </div>
+          <button class="btn primary" onclick="window.__app.saveBeanEdit('${esc(b.id)}')">Save changes</button>
         </div>
       </div>
     `);
@@ -1545,7 +1843,7 @@
   function openLogger(beanId) {
     const b = findBean(beanId);
     if (!b) return;
-    stopTimer();
+    stopTimer(true);
     timerElapsedMs = 0;
     loggingBeanId = b.id;
     showAdjust = false;
@@ -1576,13 +1874,13 @@
     render();
   }
 
-  function stopTimer() {
+  function stopTimer(silent) {
     if (!timerRunning) return;
     timerRunning = false;
     clearInterval(timerInterval);
     timerInterval = null;
-    if (logDraft) logDraft.timeS = D.clamp(Math.round(timerElapsedMs / 1000), 12, 50);
-    render();
+    if (logDraft) logDraft.timeS = D.clamp(Math.round(timerElapsedMs / 1000), 5, 70);
+    if (!silent) render();
   }
 
   function render() {
@@ -1593,6 +1891,7 @@
     renderTopbar();
 
     const standby = document.getElementById('standbyOverlay');
+    syncStandbyClock();
     if (screen === 'standby') {
       renderStandby();
       standby.classList.remove('hidden');
@@ -1616,11 +1915,46 @@
         if (hero) openLogger(hero.id);
         return;
       }
-      stopTimer();
+      stopTimer(true);
       screen = scr;
       render();
+      resetIdleTimer();
+    },
+    promoteHero(beanId) {
+      if (findBean(beanId)) {
+        heroOverrideId = beanId;
+        render();
+      }
     },
     cycleTod,
+    confirmPairing() {
+      if (!pendingPairingPayload) return;
+      const decoded = pendingPairingPayload;
+      pendingPairingPayload = null;
+      syncConfig.gistId = decoded.gistId;
+      syncConfig.token = decoded.token;
+      syncGistDraft = decoded.gistId;
+      syncTokenDraft = decoded.token;
+      saveSyncConfig();
+      if (decoded.apiKey) {
+        aiConfig = AI.saveConfig({
+          apiKey: decoded.apiKey,
+          model: decoded.model || '',
+          fallbackModel: '',
+          availableModels: []
+        });
+        aiKeyDraft = decoded.apiKey;
+        aiKeyStatus = { mode: 'ok', text: aiConfig.model || 'Paired key' };
+      }
+      closeModal();
+      showToast('Device paired - syncing...');
+      syncWithGist(false);
+    },
+    cancelPairing() {
+      pendingPairingPayload = null;
+      closeModal();
+      showToast('Pairing cancelled');
+    },
     nextTip() {
       const hero = todBean();
       T.nextTipForBean(hero);
@@ -1641,7 +1975,7 @@
     askAiAboutTip() {
       const hero = todBean();
       const tip = T.currentTipForBean(hero);
-      const q = `Tell me more about "${tip.topic}" and how it applies to dialing in my espresso on the ES501.`;
+      const q = `Tell me more about "${tip.topic}" (note: "${tip.text}") and how it applies to dialing in my espresso on the ES501.`;
       openAiChat(hero ? hero.id : '', null, q);
     },
     openHistory(filterId) {
@@ -1655,25 +1989,39 @@
     editBean: openEditBean,
     closeModal,
     toggleTimer() { if (timerRunning) stopTimer(); else startTimer(); },
+    resetTimer() {
+      stopTimer(true);
+      timerElapsedMs = 0;
+      render();
+    },
     stepLog(field, delta) {
       if (!logDraft) return;
       if (field === 'grind') {
         logDraft.grind = D.clamp(logDraft.grind + delta, 1, 25);
         triggerTickHaptic(logDraft.grind % 5 === 0, true);
+        const el = document.getElementById('logGrindVal');
+        if (el) el.textContent = logDraft.grind;
+        return;
       }
       if (field === 'dose') {
         logDraft.dose = D.clamp(Math.round((logDraft.dose + delta) * 2) / 2, 14, 24);
         triggerTickHaptic(false, true);
+        const el = document.getElementById('logDoseVal');
+        if (el) el.textContent = `${Number(logDraft.dose).toFixed(1)} g`;
+        updateLiveTelemetry();
+        return;
       }
       if (field === 'yieldG') {
         logDraft.yieldG = D.clamp(logDraft.yieldG + delta, 20, 65);
         triggerTickHaptic(logDraft.yieldG % 5 === 0, true);
+        updateWheelVisual('yieldG', logDraft.yieldG);
+        return;
       }
       if (field === 'timeS') {
-        logDraft.timeS = D.clamp(logDraft.timeS + delta, 12, 50);
+        logDraft.timeS = D.clamp(logDraft.timeS + delta, 5, 70);
         triggerTickHaptic(logDraft.timeS % 5 === 0, true);
+        updateWheelVisual('timeS', logDraft.timeS);
       }
-      render();
     },
     setLogField(k, v) { logDraft[k] = v; render(); },
     toggleAdjust() { showAdjust = !showAdjust; render(); },
@@ -1684,24 +2032,31 @@
       render();
     },
     submitShot() {
-      stopTimer();
+      stopTimer(true);
       const bean = findBean(loggingBeanId);
       if (!bean || !logDraft) return;
       const shot = { ...logDraft, tags: [...logDraft.tags] };
       const res = D.runCoach(bean, shot);
+      const savedShot = saveLoggedShot(bean, shot, 'Logged pull');
       const tShort = (D.TASTE_LEVELS.find(x => x.id === shot.tasteLevel) || {}).short || 'Balanced';
-      pendingCoach = { beanId: bean.id, shot, res };
+      const ratio = D.calcRatio(shot.yieldG, shot.dose);
+      const flow = D.calcFlowRate(shot.yieldG, shot.timeS);
+      pendingCoach = { beanId: bean.id, shotId: savedShot.id, shot: savedShot, res };
+      delete aiChat.pendingShotByBean[aiThreadKey(bean.id)];
       showModal(`
         <div class="modal-card">
           <div class="modal-head">
             <div style="display:flex;align-items:center;gap:10px;">
               <span class="slot-icon-badge">${I.todIcon(bean.slot || 1, 18)}</span>
               <div>
-                <div style="font-size:11px;color:var(--slate);font-weight:600;">Next pull recommendation</div>
+                <div style="font-size:11px;color:var(--slate);font-weight:600;">Shot saved &middot; next pull suggestion</div>
                 <div style="font-size:15.5px;font-weight:600;">${esc(bean.name)}</div>
               </div>
             </div>
             <span style="font-size:12px;font-weight:600;color:var(--accent);">${esc(tShort)}, ${shot.verdict}/5</span>
+          </div>
+          <div class="mono num" style="font-size:11.5px;color:var(--slate);">
+            Dial ${shot.grind} &middot; ${shot.yieldG} g in ${shot.timeS} s first-drop${ratio ? ' · ' + ratio : ''}${flow != null ? ' · ' + flow.toFixed(2) + ' g/s' : ''}
           </div>
           <div class="coach-box">
             <div class="coach-action">${esc(res.action)}</div>
@@ -1713,13 +2068,21 @@
               ${tempPillHtml(res.nextTemp, 'compact')}
               <span>${D.strengthLabel(res.nextStrength)}</span>
             </div>
-            <div style="display:flex;gap:8px;align-items:center;">
+            <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
+              <button class="btn sm" onclick="window.__app.saveCoachOnly()">Save only</button>
               <button class="btn sm" onclick="window.__app.openAiFromCoach()">${I.uiIcon('sparkle', 13)}<span>Ask AI</span></button>
-              <button class="btn primary" onclick="window.__app.applyCoach()">Apply</button>
+              <button class="btn primary" onclick="window.__app.applyCoach()">Apply recipe</button>
             </div>
           </div>
         </div>
       `);
+    },
+    saveCoachOnly() {
+      pendingCoach = null;
+      closeModal();
+      screen = 'bar';
+      render();
+      showToast('Shot saved (recipe unchanged)');
     },
     applyCoach() {
       if (!pendingCoach) return;
@@ -1732,18 +2095,31 @@
     saveBeanEdit(beanId) {
       const b = findBean(beanId);
       if (!b) return;
+      const nameEl = document.getElementById('editName');
+      if (nameEl && nameEl.value.trim()) b.name = nameEl.value.trim().slice(0, 80);
       b.grind = D.clamp(parseInt(document.getElementById('editGrind').value, 10) || b.grind, 1, 25);
       b.dose = D.clamp(parseFloat(document.getElementById('editDose').value) || b.dose, 14, 24);
       b.temp = document.getElementById('editTemp').value;
       b.strength = D.clamp(parseInt(document.getElementById('editStrength').value, 10) || b.strength, 1, 3);
       const yMin = D.clamp(parseInt(document.getElementById('editYieldMin').value, 10) || b.targetYieldMin, 15, 70);
       const yMax = D.clamp(parseInt(document.getElementById('editYieldMax').value, 10) || yMin, yMin, 70);
-      const tMin = D.clamp(parseInt(document.getElementById('editTimeMin').value, 10) || b.targetTimeMin, 12, 55);
-      const tMax = D.clamp(parseInt(document.getElementById('editTimeMax').value, 10) || tMin, tMin, 55);
+      const tMin = D.clamp(parseInt(document.getElementById('editTimeMin').value, 10) || b.targetTimeMin, 5, 70);
+      const tMax = D.clamp(parseInt(document.getElementById('editTimeMax').value, 10) || tMin, tMin, 70);
       b.targetYieldMin = yMin;
       b.targetYieldMax = yMax;
       b.targetTimeMin = tMin;
       b.targetTimeMax = tMax;
+      const roastDateEl = document.getElementById('editRoastDate');
+      if (roastDateEl) b.roastDate = roastDateEl.value;
+      const storageEl = document.getElementById('editStorage');
+      if (storageEl) {
+        b.storage = storageEl.value;
+        b.frozen = storageEl.value !== 'fresh';
+      }
+      const thawedEl = document.getElementById('editThawedDate');
+      if (thawedEl) b.thawedDate = thawedEl.value;
+      const restedEl = document.getElementById('editRested');
+      if (restedEl) b.restedBeforeFreeze = D.clamp(parseInt(restedEl.value, 10) || 0, 0, 120);
       b.manualStop = Boolean(document.getElementById('editManualStop').checked);
       b.notes = document.getElementById('editNotes').value.trim();
       b.updatedAt = new Date().toISOString();
@@ -1751,6 +2127,29 @@
       closeModal();
       render();
       showToast('Settings updated');
+    },
+    deleteBean(beanId) {
+      const b = findBean(beanId);
+      if (!b) return;
+      if (state.beans.length <= 1) {
+        showToast('Keep at least one bag in the bar');
+        return;
+      }
+      if (!confirm(`Delete "${b.name}"? Shot history entries for it will remain unless deleted individually.`)) return;
+      state.beans = state.beans.filter(x => x.id !== beanId);
+      if (heroOverrideId === beanId) heroOverrideId = '';
+      if (state.lastPulledBeanId === beanId) state.lastPulledBeanId = state.beans[0] ? state.beans[0].id : '';
+      saveState();
+      closeModal();
+      render();
+      showToast(`Deleted ${b.name}`);
+    },
+    deleteShot(shotId) {
+      if (!confirm('Delete this logged shot?')) return;
+      state.shots = state.shots.filter(s => s.id !== shotId);
+      saveState();
+      render();
+      showToast('Shot deleted');
     },
     swapSlot(activeId) {
       const sel = document.getElementById('swapTargetId');
@@ -1782,6 +2181,11 @@
     setBag(k, v) {
       bagDraft[k] = v;
       if (k !== 'name' && k !== 'subtitle' && k !== 'notes') render();
+    },
+    setBagStorage(mode) {
+      bagDraft.storage = mode;
+      bagDraft.frozen = mode !== 'fresh';
+      render();
     },
     toggleBagMore() { showBagMore = !showBagMore; render(); },
     overrideBagGrind(v) { bagDraft.overrideGrind = D.clamp(v, 1, 25); render(); },
@@ -1896,6 +2300,7 @@
         const existing = state.beans.find(b => b.slot === targetSlot);
         if (existing) { existing.slot = 0; existing.updatedAt = nowIso; }
       }
+      const storage = D.beanStorageMode(bagDraft);
       state.beans.push({
         id: 'b_' + Date.now(),
         name,
@@ -1905,7 +2310,8 @@
         process: bagDraft.process,
         density: bagDraft.density,
         roastDate: bagDraft.roastDate,
-        frozen: bagDraft.frozen,
+        storage,
+        frozen: storage !== 'fresh',
         restedBeforeFreeze: bagDraft.restedBeforeFreeze,
         thawedDate: bagDraft.thawedDate,
         slot: targetSlot,
@@ -1941,16 +2347,17 @@
       persistPendingCoach(false);
       screen = 'bar';
       render();
-      showToast('Shot saved - opening Barista AI');
       openAiChat(beanId, shotCopy);
     },
     setAiChatBean(beanId) {
+      abortAiRequest();
       aiChat.beanId = beanId || '';
       aiChat.error = '';
       aiChat.lastFailedPrompt = '';
       renderAiChatModal();
     },
     clearAiChat() {
+      abortAiRequest();
       setAiMessages(aiChat.beanId, []);
       aiChat.error = '';
       aiChat.lastFailedPrompt = '';
@@ -1978,6 +2385,8 @@
       const thread = getAiMessages(activeBeanId);
       const historyBefore = thread.slice();
       thread.push({ role: 'user', text: msg });
+      const controller = new AbortController();
+      aiAbortController = controller;
       aiChat.loading = true;
       aiChat.streamingText = '';
       aiChat.error = '';
@@ -1992,6 +2401,7 @@
           defaultDose: state.defaultDose,
           pendingShot: aiChat.pendingShotByBean[activeKey] || null
         }, (partialText) => {
+          if (aiAbortController !== controller) return;
           aiChat.streamingText = partialText;
           if (!aiChat.open || aiChat.beanId !== activeBeanId) return;
           const bubble = document.getElementById('aiStreamBubble');
@@ -2004,7 +2414,8 @@
           }
           const threadEl = document.getElementById('aiThread');
           if (threadEl) threadEl.scrollTop = threadEl.scrollHeight;
-        });
+        }, controller.signal);
+        if (aiAbortController !== controller) return;
         aiConfig = AI.loadConfig();
         getAiMessages(activeBeanId).push({
           role: 'assistant',
@@ -2014,14 +2425,19 @@
           applied: false,
           prevValues: null
         });
+        delete aiChat.pendingShotByBean[activeKey];
       } catch (err) {
+        if (err && err.name === 'AbortError') return;
         getAiMessages(activeBeanId).pop();
         aiChat.error = err && err.message ? err.message : 'Unable to reach Gemini API.';
         aiChat.lastFailedPrompt = msg;
       } finally {
-        aiChat.loading = false;
-        aiChat.streamingText = '';
-        if (aiChat.open) renderAiChatModal();
+        if (aiAbortController === controller) {
+          aiAbortController = null;
+          aiChat.loading = false;
+          aiChat.streamingText = '';
+          if (aiChat.open) renderAiChatModal();
+        }
       }
     },
     applyAiSuggestion(msgIndex) {
@@ -2030,6 +2446,7 @@
       if (!m || !m.suggestion || !bean || m.applied) return;
       m.prevValues = {
         grind: bean.grind,
+        dose: bean.dose,
         temp: bean.temp,
         strength: bean.strength,
         targetYieldMin: bean.targetYieldMin,
@@ -2042,6 +2459,7 @@
       };
       const s = m.suggestion;
       if (s.grind != null) bean.grind = s.grind;
+      if (s.dose != null) bean.dose = s.dose;
       if (s.temp) bean.temp = s.temp;
       if (s.strength != null) bean.strength = s.strength;
       if (s.targetYieldMin != null) bean.targetYieldMin = s.targetYieldMin;
@@ -2129,9 +2547,17 @@
       saveState();
       render();
     },
+    setSyncDraft(field, val) {
+      if (field === 'gistId') syncGistDraft = val;
+      if (field === 'token') syncTokenDraft = val;
+    },
     saveSync() {
-      syncConfig.gistId = (document.getElementById('syncGistId').value || '').trim();
-      syncConfig.token = (document.getElementById('syncToken').value || '').trim();
+      const gEl = document.getElementById('syncGistId');
+      const tEl = document.getElementById('syncToken');
+      syncConfig.gistId = ((gEl ? gEl.value : syncGistDraft) || '').trim();
+      syncConfig.token = ((tEl ? tEl.value : syncTokenDraft) || '').trim();
+      syncGistDraft = syncConfig.gistId;
+      syncTokenDraft = syncConfig.token;
       saveSyncConfig();
       syncWithGist(false);
     },
@@ -2141,7 +2567,7 @@
         return;
       }
       const incEl = document.getElementById('pairIncludeAi');
-      const includeAi = incEl ? Boolean(incEl.checked) : Boolean(aiConfig.apiKey);
+      const includeAi = incEl ? Boolean(incEl.checked) : false;
       const payload = encodePairingPayload(syncConfig.gistId, syncConfig.token, includeAi);
       const url = `${location.origin}${location.pathname}#pair=${payload}`;
       if (navigator.clipboard && navigator.clipboard.writeText) {
@@ -2152,10 +2578,12 @@
     },
     exportJson() {
       const blob = new Blob([JSON.stringify(state, null, 2)], { type: 'application/json' });
+      const href = URL.createObjectURL(blob);
       const a = document.createElement('a');
-      a.href = URL.createObjectURL(blob);
+      a.href = href;
       a.download = 'lindsey-espresso-bar-backup.json';
       a.click();
+      setTimeout(() => URL.revokeObjectURL(href), 1000);
       showToast('Exported JSON backup');
     },
     importJson(input) {
@@ -2164,12 +2592,15 @@
       const reader = new FileReader();
       reader.onload = () => {
         try {
-          const data = JSON.parse(reader.result);
+          const data = sanitizeStatePayload(JSON.parse(reader.result));
           if (data && Array.isArray(data.beans) && Array.isArray(data.shots)) {
+            data.beans = enforceUniqueSlots(data.beans);
             state = data;
             saveState();
             render();
             showToast('Imported JSON backup');
+          } else {
+            showToast('Invalid backup structure');
           }
         } catch (e) {
           showToast('Invalid JSON file');
@@ -2180,6 +2611,7 @@
     resetSeed() {
       if (!confirm('Reset local data to the Dec 19, 2026 Gemini notebook defaults?')) return;
       state = D.cloneSeedState();
+      heroOverrideId = '';
       saveState();
       screen = 'bar';
       render();
@@ -2187,39 +2619,58 @@
     }
   };
 
+  function saveLoggedShot(bean, shotData, adviceText) {
+    const now = new Date();
+    const todayIso = now.toISOString().slice(0, 10);
+    const createdAt = now.toISOString();
+    const shotRecord = {
+      id: 's_' + Date.now(),
+      beanId: bean.id,
+      beanName: bean.name,
+      ...shotData,
+      at: todayIso,
+      createdAt,
+      advice: adviceText || 'Logged pull'
+    };
+    bean.dose = shotData.dose;
+    bean.lastShot = { ...shotData, at: todayIso, createdAt };
+    bean.updatedAt = createdAt;
+    state.lastPulledBeanId = bean.id;
+    state.shots.unshift(shotRecord);
+    saveState();
+    return shotRecord;
+  }
+
   function persistPendingCoach(applyRecipeUpdates) {
     if (!pendingCoach) return;
     const p = pendingCoach;
     const b = findBean(p.beanId);
-    const todayIso = new Date().toISOString().slice(0, 10);
-    if (b) {
-      if (applyRecipeUpdates) {
-        b.grind = p.res.nextGrind;
-        b.temp = p.res.nextTemp;
-        b.strength = p.res.nextStrength;
-        b.manualStop = p.res.nextManualStop;
-        b.targetYieldMin = p.res.nextYieldMin;
-        b.targetYieldMax = p.res.nextYieldMax;
-        b.coachCue = p.res.action;
-      }
-      b.dose = p.shot.dose;
-      b.lastShot = { ...p.shot, at: todayIso };
+    const existingShot = state.shots.find(s => s.id === p.shotId);
+    if (b && applyRecipeUpdates) {
+      b.grind = p.res.nextGrind;
+      b.temp = p.res.nextTemp;
+      b.strength = p.res.nextStrength;
+      b.manualStop = p.res.nextManualStop;
+      b.targetYieldMin = p.res.nextYieldMin;
+      b.targetYieldMax = p.res.nextYieldMax;
+      b.coachCue = p.res.action;
       b.updatedAt = new Date().toISOString();
     }
-    state.lastPulledBeanId = p.beanId;
-    state.shots.unshift({
-      id: 's_' + Date.now(),
-      beanId: p.beanId,
-      beanName: b ? b.name : '',
-      ...p.shot,
-      at: todayIso,
-      advice: applyRecipeUpdates ? p.res.action : 'Saved shot for Barista AI review'
-    });
+    if (existingShot) {
+      existingShot.advice = applyRecipeUpdates ? p.res.action : 'Saved shot for Barista AI review';
+    }
     pendingCoach = null;
     saveState();
   }
 
-  document.getElementById('standbyOverlay').onclick = () => window.__app.go('bar');
+  const standbyOverlayEl = document.getElementById('standbyOverlay');
+  standbyOverlayEl.onclick = () => window.__app.go('bar');
+  standbyOverlayEl.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault();
+      window.__app.go('bar');
+    }
+  });
 
   const modalLayerEl = document.getElementById('modalLayer');
   modalLayerEl.addEventListener('click', (e) => {
@@ -2229,15 +2680,26 @@
     if (e.key === 'Escape' && !modalLayerEl.classList.contains('hidden')) {
       closeModal();
     }
+    resetIdleTimer();
+  });
+  document.addEventListener('pointerdown', () => {
+    if (!wakeLockRef) requestWakeLock();
+    resetIdleTimer();
+  }, { passive: true });
+
+  window.addEventListener('online', () => {
+    if (syncDirty && syncConfig.gistId && syncConfig.token) {
+      syncWithGist(true);
+    }
   });
 
-  const paired = checkPairingHash();
+  const hasPendingPair = checkPairingHash();
   render();
   requestWakeLock();
+  resetIdleTimer();
 
-  if (paired) {
-    showToast('Device paired - syncing...');
-    syncWithGist(false);
+  if (hasPendingPair) {
+    openPairingConfirmModal();
   } else if (syncConfig.gistId && syncConfig.token) {
     syncWithGist(true);
   }

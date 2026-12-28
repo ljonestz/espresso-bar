@@ -291,6 +291,22 @@
     return tags;
   }
 
+  const FAULT_TAGS = new Set(['channeled', 'woody', 'sour', 'bitter', 'harsh', 'thin']);
+  const GENERIC_TAGS = new Set(['washed', 'natural', 'honey', 'blend', 'light', 'dark', 'high-alt', 'frozen', 'dialed']);
+
+  function scoreTip(tip, wanted) {
+    if (!tip || !Array.isArray(tip.tags)) return 0;
+    let score = 0;
+    tip.tags.forEach(raw => {
+      const tag = String(raw).toLowerCase();
+      if (!wanted.has(tag)) return;
+      if (FAULT_TAGS.has(tag)) score += 3;
+      else if (GENERIC_TAGS.has(tag)) score += 1;
+      else score += 2;
+    });
+    return score;
+  }
+
   function selectTip(bean, currentId, advanceSeen) {
     let seen = loadSeen();
     let pool = TIPS_BANK.filter(t => !seen.includes(t.id) && t.id !== currentId);
@@ -300,8 +316,12 @@
     }
 
     const wanted = beanTags(bean);
-    const matched = pool.filter(t => t.tags.some(tag => wanted.has(tag)));
-    const source = (matched.length > 0 && Math.random() < 0.5) ? matched : pool;
+    const scored = pool.map(t => ({ tip: t, score: scoreTip(t, wanted) }));
+    const maxScore = scored.reduce((m, item) => Math.max(m, item.score), 0);
+    let source = pool;
+    if (maxScore > 0 && Math.random() < 0.8) {
+      source = scored.filter(item => item.score >= Math.max(1, maxScore - 1)).map(item => item.tip);
+    }
     const chosen = source[Math.floor(Math.random() * source.length)] || TIPS_BANK[0];
 
     if (advanceSeen) {
