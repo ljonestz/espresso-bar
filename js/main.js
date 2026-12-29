@@ -15,20 +15,20 @@ import {
   persistPendingCoach,
   showToast,
   hasUnsavedDraft
-} from './store.js?v=10';
+} from './store.js?v=11';
 import {
   triggerTickHaptic,
   requestWakeLock,
   hasWakeLock,
   syncStandbyClock,
   resetIdleTimer
-} from './haptics.js?v=10';
+} from './haptics.js?v=11';
 import {
   initSyncHooks,
   encodePairingPayload,
   checkPairingHash,
   syncWithGist
-} from './sync.js?v=10';
+} from './sync.js?v=11';
 import {
   renderTopbar,
   renderBar,
@@ -41,7 +41,7 @@ import {
   renderHistory,
   renderSettings,
   renderStandby
-} from './views.js?v=10';
+} from './views.js?v=11';
 import {
   abortAiRequest,
   closeModal as closeModalRaw,
@@ -52,7 +52,7 @@ import {
   renderAiChatModal,
   openEditBean,
   renderCoachModal
-} from './modals.js?v=10';
+} from './modals.js?v=11';
 
 const I = window.EspressoIcons;
 const D = window.EspressoData;

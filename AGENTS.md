@@ -45,7 +45,7 @@ Project instructions for **Lindsey's Espresso Bar** (applies to both browser/Rem
 
 Whenever you modify **any** JS or CSS file:
 
-1. Increment the `?v=N` query parameter (currently `?v=10`) on all versioned script/stylesheet tags in `index.html` and on all relative ES module `import` paths inside `js/*.js`.
+1. Increment the `?v=N` query parameter (currently `?v=11`) on all versioned script/stylesheet tags in `index.html` and on all relative ES module `import` paths inside `js/*.js`.
 2. Update `CACHE_NAME` (`espresso-bar-vN`) and matching `?v=N` entries in `ASSETS` in `sw.js`.
 
 This ensures installed PWAs on iPhone and LG G6 pick up updates reliably instead of serving stale cached assets.

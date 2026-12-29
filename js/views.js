@@ -8,8 +8,8 @@ import {
   todBean,
   beanAgeText,
   findBean
-} from './store.js?v=10';
-import { ensureAudio, triggerTickHaptic } from './haptics.js?v=10';
+} from './store.js?v=11';
+import { ensureAudio, triggerTickHaptic } from './haptics.js?v=11';
 
 const I = window.EspressoIcons;
 const D = window.EspressoData;
@@ -92,7 +92,6 @@ export function renderBar() {
   const ghostGrind = lastBean && lastBean.id !== hero.id ? Number(lastBean.grind) : null;
   const grindChanged = ghostGrind != null && ghostGrind !== Number(hero.grind);
   const needsPurge = grindChanged && Math.abs(ghostGrind - Number(hero.grind)) >= 3;
-  const recentHeroShots = app.state.shots.filter(s => s.beanId === hero.id).slice(0, 3);
   const dailyTip = T.currentTipForBean(hero);
 
   return `
@@ -149,16 +148,6 @@ export function renderBar() {
         </div>
 
         ${hero.coachCue ? `<div class="hero-cue-strip">${esc(hero.coachCue)}</div>` : ''}
-
-        ${recentHeroShots.length > 0 ? `
-          <button type="button" class="hero-recent-strip num" data-action="openHistory" data-id="${esc(hero.id)}" title="View shot history">
-            ${recentHeroShots.map(s => {
-              const ratio = D.calcRatio(s.yieldG, s.dose || hero.dose);
-              const flow = D.calcFlowRate(s.yieldG, s.timeS);
-              return `<span class="recent-shot-item v${s.verdict}">#${s.grind} ${s.yieldG}g/${s.timeS}s${ratio ? ' ' + ratio : ''}${flow != null ? ' ' + flow.toFixed(1) + 'g/s' : ''}</span>`;
-            }).join('<span class="recent-sep">&rsaquo;</span>')}
-          </button>
-        ` : ''}
 
         <button class="btn primary full hero-cta" type="button" data-action="openLogger" data-id="${esc(hero.id)}">
           ${I.uiIcon('timer', 15)}
@@ -383,7 +372,7 @@ export function renderLogger() {
           <button class="back-btn" type="button" data-action="go" data-screen="bar">${I.uiIcon('chevronLeft', 15)}<span>Bar</span></button>
           <span class="sub-title">${esc(bean.name)}</span>
         </div>
-        <span class="sub-meta num">Target ${D.formatYieldTarget(bean)} &middot; ${D.formatTimeTarget(bean)} first-drop</span>
+        <span class="sub-meta num">Target ${D.formatYieldTarget(bean)} &middot; ${D.formatTimeTarget(bean)}</span>
       </div>
 
       <div class="logger-grid">
@@ -443,7 +432,7 @@ export function renderLogger() {
               ${D.TASTE_LEVELS.map(t => `
                 <button type="button" class="taste-btn ${d.tasteLevel === t.id ? 'on' : ''}" data-action="setLogField" data-field="tasteLevel" data-val="${t.id}" data-type="number">
                   <span class="taste-dot" style="background:${t.dot};"></span>
-                  <span>${esc(t.label)}</span>
+                  <span>${String(t.label || '').split('<br>').map(esc).join('<br>')}</span>
                 </button>
               `).join('')}
             </div>

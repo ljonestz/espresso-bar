@@ -6,7 +6,7 @@ import {
   saveSyncConfig,
   showToast,
   registerAutoSync
-} from './store.js?v=10';
+} from './store.js?v=11';
 
 let syncTimer = null;
 let renderHook = () => {};

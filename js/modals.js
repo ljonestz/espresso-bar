@@ -9,7 +9,7 @@ import {
   shelfBeans,
   todBean,
   findBean
-} from './store.js?v=10';
+} from './store.js?v=11';
 
 const I = window.EspressoIcons;
 const D = window.EspressoData;
