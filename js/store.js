@@ -128,7 +128,7 @@ export function sanitizeStatePayload(raw) {
   return {
     ...D.cloneSeedState(),
     ...raw,
-    theme: raw.theme === 'dark' ? 'dark' : 'light',
+    theme: raw.theme === 'dark' ? 'dark' : (raw.theme === 'light' ? 'light' : 'auto'),
     defaultDose: D.clamp(Math.round((Number(raw.defaultDose) || 18) * 2) / 2, 14, 24),
     idleMinutes: [0, 5, 10, 15, 30].includes(Number(raw.idleMinutes)) ? Number(raw.idleMinutes) : 10,
     soundHaptics: raw.soundHaptics !== false,
@@ -260,6 +260,13 @@ export function getAiMessages(beanId) {
 
 export function setAiMessages(beanId, arr) {
   app.aiChat.threadsByBean[aiThreadKey(beanId)] = arr;
+}
+
+export function resolvedTheme() {
+  const mode = app.state.theme;
+  if (mode === 'dark' || mode === 'light') return mode;
+  if (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches) return 'dark';
+  return 'light';
 }
 
 export function currentTodKey() {
