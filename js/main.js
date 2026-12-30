@@ -14,21 +14,22 @@ import {
   saveLoggedShot,
   persistPendingCoach,
   showToast,
-  hasUnsavedDraft
-} from './store.js?v=11';
+  hasUnsavedDraft,
+  resolvedTheme
+} from './store.js?v=12';
 import {
   triggerTickHaptic,
   requestWakeLock,
   hasWakeLock,
   syncStandbyClock,
   resetIdleTimer
-} from './haptics.js?v=11';
+} from './haptics.js?v=12';
 import {
   initSyncHooks,
   encodePairingPayload,
   checkPairingHash,
   syncWithGist
-} from './sync.js?v=11';
+} from './sync.js?v=12';
 import {
   renderTopbar,
   renderBar,
@@ -41,7 +42,7 @@ import {
   renderHistory,
   renderSettings,
   renderStandby
-} from './views.js?v=11';
+} from './views.js?v=12';
 import {
   abortAiRequest,
   closeModal as closeModalRaw,
@@ -52,7 +53,7 @@ import {
   renderAiChatModal,
   openEditBean,
   renderCoachModal
-} from './modals.js?v=11';
+} from './modals.js?v=12';
 
 const I = window.EspressoIcons;
 const D = window.EspressoData;
@@ -201,10 +202,13 @@ async function sendAiMessage(overrideText) {
 }
 
 function render() {
-  const theme = app.state.theme || 'light';
+  const theme = resolvedTheme();
   document.documentElement.setAttribute('data-theme', theme);
+  const hero = todBean();
+  const activeSlot = hero && hero.slot ? hero.slot : 1;
+  document.documentElement.setAttribute('data-slot', String(activeSlot));
   const metaTheme = document.querySelector('meta[name="theme-color"]');
-  if (metaTheme) metaTheme.setAttribute('content', theme === 'dark' ? '#171310' : '#F4EDE2');
+  if (metaTheme) metaTheme.setAttribute('content', theme === 'dark' ? '#0D0B09' : '#F4F2EE');
   renderTopbar();
 
   const standby = document.getElementById('standbyOverlay');
@@ -259,6 +263,7 @@ const clickActions = {
     const id = el.dataset.id;
     if (id && findBean(id)) {
       app.heroOverrideId = id;
+      triggerTickHaptic(false, true);
       render();
     }
   },
@@ -759,8 +764,16 @@ const clickActions = {
     render();
     showToast('Gemini API key cleared');
   },
+  setTheme(el) {
+    const val = el.dataset.val;
+    if (val === 'auto' || val === 'light' || val === 'dark') {
+      app.state.theme = val;
+      saveState();
+      render();
+    }
+  },
   toggleTheme() {
-    app.state.theme = app.state.theme === 'light' ? 'dark' : 'light';
+    app.state.theme = resolvedTheme() === 'light' ? 'dark' : 'light';
     saveState();
     render();
   },
@@ -1005,6 +1018,14 @@ function bindDelegatedEvents() {
       }
     }
   });
+  if (window.matchMedia) {
+    const mq = window.matchMedia('(prefers-color-scheme: dark)');
+    const onSchemeChange = () => {
+      if (app.state.theme === 'auto') render();
+    };
+    if (mq.addEventListener) mq.addEventListener('change', onSchemeChange);
+    else if (mq.addListener) mq.addListener(onSchemeChange);
+  }
 }
 
 // Boot
