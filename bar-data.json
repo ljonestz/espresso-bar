@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "updatedAt": "2026-12-31T13:48:54.826Z",
+  "updatedAt": "2026-12-31T13:51:10.577Z",
   "theme": "auto",
   "defaultDose": 18,
   "idleMinutes": 10,
@@ -300,22 +300,39 @@
       "notes": "Notes: floral, citrus, bergamot. High temperature and a 1:2.5 ratio help extract sweetness from dense Ethiopian beans.",
       "coachCue": "Tighten to dial 13 to slow flow into the 28-34s post-drip window",
       "lastShot": {
-        "grind": 14,
+        "grind": 13,
         "temp": "High",
         "strength": 2,
         "dose": 18,
-        "yieldG": 48,
-        "timeS": 24,
-        "tasteLevel": 3,
+        "yieldG": 49,
+        "timeS": 22,
+        "tasteLevel": null,
         "tags": [],
-        "verdict": 4,
+        "verdict": null,
         "at": "2026-12-31",
-        "createdAt": "2026-12-31T08:55:53.370Z"
+        "createdAt": "2026-12-31T13:51:08.806Z"
       },
-      "updatedAt": "2026-12-31T11:42:16.861Z"
+      "updatedAt": "2026-12-31T13:51:08.806Z"
     }
   ],
   "shots": [
+    {
+      "id": "s_1798725068806",
+      "beanId": "b_1798706209803",
+      "beanName": "Koffee Mameya - Ethiopia",
+      "grind": 13,
+      "temp": "High",
+      "strength": 2,
+      "dose": 18,
+      "yieldG": 49,
+      "timeS": 22,
+      "tasteLevel": null,
+      "tags": [],
+      "verdict": null,
+      "at": "2026-12-31",
+      "createdAt": "2026-12-31T13:51:08.806Z",
+      "advice": "Logged pull"
+    },
     {
       "id": "s_1798707353370",
       "beanId": "b_1798706209803",
