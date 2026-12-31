@@ -6,7 +6,11 @@ import {
   getAiMessages,
   setAiMessages,
   sanitizeStatePayload,
-  enforceUniqueSlots,
+  syncCategorySlots,
+  isSyncConfigured,
+  DEFAULT_SYNC_REPO,
+  DEFAULT_SYNC_BRANCH,
+  DEFAULT_SYNC_PATH,
   saveState,
   saveSyncConfig,
   todBean,
@@ -16,20 +20,20 @@ import {
   showToast,
   hasUnsavedDraft,
   resolvedTheme
-} from './store.js?v=12';
+} from './store.js?v=13';
 import {
   triggerTickHaptic,
   requestWakeLock,
   hasWakeLock,
   syncStandbyClock,
   resetIdleTimer
-} from './haptics.js?v=12';
+} from './haptics.js?v=13';
 import {
   initSyncHooks,
   encodePairingPayload,
   checkPairingHash,
-  syncWithGist
-} from './sync.js?v=12';
+  syncRemote
+} from './sync.js?v=13';
 import {
   renderTopbar,
   renderBar,
@@ -42,7 +46,7 @@ import {
   renderHistory,
   renderSettings,
   renderStandby
-} from './views.js?v=12';
+} from './views.js?v=13';
 import {
   abortAiRequest,
   closeModal as closeModalRaw,
@@ -53,7 +57,7 @@ import {
   renderAiChatModal,
   openEditBean,
   renderCoachModal
-} from './modals.js?v=12';
+} from './modals.js?v=13';
 
 const I = window.EspressoIcons;
 const D = window.EspressoData;
@@ -108,9 +112,9 @@ function openLogger(beanId) {
     dose: Number(b.dose || app.state.defaultDose),
     yieldG: D.midTarget(b.targetYieldMin, b.targetYieldMax, 36),
     timeS: D.midTarget(b.targetTimeMin, b.targetTimeMax, 27),
-    tasteLevel: 3,
+    tasteLevel: null,
     tags: [],
-    verdict: 4
+    verdict: null
   };
   app.screen = 'log';
   render();
@@ -254,6 +258,9 @@ function cycleTod() {
 
 function setBag(k, v) {
   app.bagDraft[k] = v;
+  if (k === 'roast' || k === 'decaf') {
+    app.bagDraft.targetSlot = D.beanCategorySlot(app.bagDraft);
+  }
   if (k !== 'name' && k !== 'subtitle' && k !== 'notes') render();
 }
 
@@ -272,10 +279,18 @@ const clickActions = {
     if (!app.pendingPairingPayload) return;
     const decoded = app.pendingPairingPayload;
     app.pendingPairingPayload = null;
-    app.syncConfig.gistId = decoded.gistId;
+    app.syncConfig.mode = decoded.mode === 'gist' ? 'gist' : 'repo';
+    app.syncConfig.repo = decoded.repo || DEFAULT_SYNC_REPO;
+    app.syncConfig.branch = decoded.branch || DEFAULT_SYNC_BRANCH;
+    app.syncConfig.path = decoded.path || DEFAULT_SYNC_PATH;
+    app.syncConfig.gistId = decoded.gistId || '';
     app.syncConfig.token = decoded.token;
-    app.syncGistDraft = decoded.gistId;
-    app.syncTokenDraft = decoded.token;
+    app.syncModeDraft = app.syncConfig.mode;
+    app.syncRepoDraft = app.syncConfig.repo;
+    app.syncBranchDraft = app.syncConfig.branch;
+    app.syncPathDraft = app.syncConfig.path;
+    app.syncGistDraft = app.syncConfig.gistId;
+    app.syncTokenDraft = app.syncConfig.token;
     saveSyncConfig();
     if (decoded.apiKey) {
       app.aiConfig = AI.saveConfig({
@@ -289,7 +304,7 @@ const clickActions = {
     }
     closeModal();
     showToast('Device paired - syncing...');
-    syncWithGist(false);
+    syncRemote(false);
   },
   cancelPairing() {
     app.pendingPairingPayload = null;
@@ -325,7 +340,7 @@ const clickActions = {
   },
   syncNow(el) {
     const silent = el.dataset.silent === 'true';
-    syncWithGist(silent);
+    syncRemote(silent);
   },
   openLogger(el) { openLogger(el.dataset.id); },
   editBean(el) { openEditBean(el.dataset.id); },
@@ -356,7 +371,7 @@ const clickActions = {
       return;
     }
     if (field === 'yieldG') {
-      app.logDraft.yieldG = D.clamp(app.logDraft.yieldG + delta, 20, 65);
+      app.logDraft.yieldG = D.clamp(app.logDraft.yieldG + delta, 0, 65);
       triggerTickHaptic(app.logDraft.yieldG % 5 === 0, true);
       updateWheelVisual('yieldG', app.logDraft.yieldG);
       return;
@@ -371,7 +386,11 @@ const clickActions = {
     if (!app.logDraft) return;
     const field = el.dataset.field;
     const val = el.dataset.type === 'number' ? Number(el.dataset.val) : el.dataset.val;
-    app.logDraft[field] = val;
+    if ((field === 'tasteLevel' || field === 'verdict') && app.logDraft[field] === val) {
+      app.logDraft[field] = null;
+    } else {
+      app.logDraft[field] = val;
+    }
     render();
   },
   toggleAdjust() { app.showAdjust = !app.showAdjust; render(); },
@@ -497,7 +516,7 @@ const clickActions = {
     saveState();
     app.screen = 'bar';
     render();
-    if (inc) showToast(`${inc.name} moved to Slot ${slot}`);
+    if (inc) showToast(`${inc.name} moved to ${(D.SLOT_META[slot] || {}).label || `Slot ${slot}`}`);
   },
   setBag(el) {
     const field = el.dataset.field;
@@ -567,6 +586,7 @@ const clickActions = {
       if (b.subtitle) app.bagDraft.subtitle = b.subtitle;
       app.bagDraft.roast = b.roast;
       app.bagDraft.decaf = b.decaf;
+      app.bagDraft.targetSlot = D.beanCategorySlot(app.bagDraft);
       app.bagDraft.process = b.process;
       app.bagDraft.density = b.density;
       if (b.roastDate) {
@@ -794,24 +814,34 @@ const clickActions = {
     saveState();
     render();
   },
+  setSyncMode(el) {
+    const mode = el.dataset.val === 'gist' ? 'gist' : 'repo';
+    app.syncModeDraft = mode;
+    render();
+  },
   saveSync() {
+    const mode = app.syncModeDraft === 'gist' ? 'gist' : 'repo';
     const gEl = document.getElementById('syncGistId');
     const tEl = document.getElementById('syncToken');
-    app.syncConfig.gistId = ((gEl ? gEl.value : app.syncGistDraft) || '').trim();
+    app.syncConfig.mode = mode;
+    app.syncConfig.repo = (app.syncRepoDraft || DEFAULT_SYNC_REPO).trim();
+    app.syncConfig.branch = (app.syncBranchDraft || DEFAULT_SYNC_BRANCH).trim();
+    app.syncConfig.path = (app.syncPathDraft || DEFAULT_SYNC_PATH).trim();
+    if (gEl) app.syncConfig.gistId = gEl.value.trim();
     app.syncConfig.token = ((tEl ? tEl.value : app.syncTokenDraft) || '').trim();
     app.syncGistDraft = app.syncConfig.gistId;
     app.syncTokenDraft = app.syncConfig.token;
     saveSyncConfig();
-    syncWithGist(false);
+    syncRemote(false);
   },
   copyPairingLink() {
-    if (!app.syncConfig.gistId || !app.syncConfig.token) {
-      showToast('Save Gist ID and token first');
+    if (!isSyncConfigured(app.syncConfig)) {
+      showToast('Save sync settings and token first');
       return;
     }
     const incEl = document.getElementById('pairIncludeAi');
     const includeAi = incEl ? Boolean(incEl.checked) : false;
-    const payload = encodePairingPayload(app.syncConfig.gistId, app.syncConfig.token, includeAi);
+    const payload = encodePairingPayload(app.syncConfig, includeAi);
     const url = `${location.origin}${location.pathname}#pair=${payload}`;
     if (navigator.clipboard && navigator.clipboard.writeText) {
       navigator.clipboard.writeText(url).then(() => showToast(includeAi && app.aiConfig.apiKey ? 'Pairing link copied (with AI key)' : 'Pairing link copied')).catch(() => prompt('Copy pairing link:', url));
@@ -889,7 +919,7 @@ const changeActions = {
       try {
         const data = sanitizeStatePayload(JSON.parse(reader.result));
         if (data && Array.isArray(data.beans) && Array.isArray(data.shots)) {
-          data.beans = enforceUniqueSlots(data.beans);
+          data.beans = syncCategorySlots(data.beans, data.shots);
           app.state = data;
           saveState();
           render();
@@ -1005,16 +1035,16 @@ function bindDelegatedEvents() {
   }, { passive: true });
 
   window.addEventListener('online', () => {
-    if (app.syncDirty && app.syncConfig.gistId && app.syncConfig.token) {
-      syncWithGist(true);
+    if (app.syncDirty && isSyncConfigured(app.syncConfig)) {
+      syncRemote(true);
     }
   });
 
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible') {
       requestWakeLock();
-      if (app.syncConfig.gistId && app.syncConfig.token && Date.now() - app.lastVisibilitySyncMs > 15000) {
-        syncWithGist(true);
+      if (isSyncConfigured(app.syncConfig) && Date.now() - app.lastVisibilitySyncMs > 15000) {
+        syncRemote(true);
       }
     }
   });
@@ -1040,6 +1070,6 @@ resetIdle();
 
 if (hasPendingPair) {
   openPairingConfirmModal();
-} else if (app.syncConfig.gistId && app.syncConfig.token) {
-  syncWithGist(true);
+} else if (isSyncConfigured(app.syncConfig)) {
+  syncRemote(true);
 }

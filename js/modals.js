@@ -9,7 +9,7 @@ import {
   shelfBeans,
   todBean,
   findBean
-} from './store.js?v=12';
+} from './store.js?v=13';
 
 const I = window.EspressoIcons;
 const D = window.EspressoData;
@@ -223,18 +223,21 @@ export function suggestionDiffChips(bean, sug) {
 export function openPairingConfirmModal() {
   if (!app.pendingPairingPayload) return;
   const p = app.pendingPairingPayload;
-  const maskedGist = p.gistId.length > 10 ? `${p.gistId.slice(0, 6)}...${p.gistId.slice(-4)}` : p.gistId;
+  const isRepo = p.mode === 'repo';
+  const targetLabel = isRepo
+    ? `${p.repo} (${p.branch})`
+    : `Gist ${p.gistId.length > 10 ? `${p.gistId.slice(0, 6)}...${p.gistId.slice(-4)}` : p.gistId}`;
   showModal(`
     <div class="modal-card">
       <div class="modal-head">
         <div>
           <div style="font-size:11px;color:var(--slate);font-weight:600;">Device pairing request</div>
-          <div style="font-size:16px;font-weight:600;">Pair to Gist ${esc(maskedGist)}?</div>
+          <div style="font-size:16px;font-weight:600;">Pair to ${esc(targetLabel)}?</div>
         </div>
         <button class="btn sm" type="button" data-action="cancelPairing">Cancel</button>
       </div>
       <p style="font-size:12.5px;color:var(--slate);line-height:1.45;">
-        Confirming will replace your current GitHub Gist sync settings on this device${p.apiKey ? ' and save the included Gemini API key' : ''}, then sync immediately.
+        Confirming will replace your current GitHub sync settings on this device${p.apiKey ? ' and save the included Gemini API key' : ''}, then sync immediately.
       </p>
       <p style="font-size:11px;color:var(--muted);line-height:1.35;">
         Only confirm if you generated this pairing link yourself.
@@ -317,7 +320,9 @@ export function renderAiChatModal() {
     `;
   }).join('');
 
-  const pendingTaste = pending ? ((D.TASTE_LEVELS.find(x => x.id === pending.tasteLevel) || {}).short || 'Balanced') : '';
+  const pendingTaste = pending && pending.tasteLevel != null ? ((D.TASTE_LEVELS.find(x => x.id === pending.tasteLevel) || {}).short || '') : '';
+  const pendingVerdict = pending && pending.verdict != null ? `${pending.verdict}/5` : '';
+  const pendingMeta = [pendingTaste, pendingVerdict].filter(Boolean).join(', ') || 'Unrated';
   const pendingTags = pending && Array.isArray(pending.tags) && pending.tags.length > 0 ? `, ${pending.tags.join('/')}` : '';
 
   showModal(`
@@ -338,7 +343,7 @@ export function renderAiChatModal() {
 
       ${pending && bean ? `
         <div class="ai-context-bar num">
-          Saved pull: Dial ${pending.grind}, ${esc(pending.temp)}, ${pending.yieldG} g in ${pending.timeS} s (${esc(pendingTaste)}, ${pending.verdict}/5${esc(pendingTags)})
+          Saved pull: Dial ${pending.grind}, ${esc(pending.temp)}, ${pending.yieldG} g in ${pending.timeS} s (${esc(pendingMeta)}${esc(pendingTags)})
         </div>
       ` : ''}
 
@@ -491,7 +496,9 @@ export function openEditBean(beanId) {
 }
 
 export function renderCoachModal(bean, shot, res) {
-  const tShort = (D.TASTE_LEVELS.find(x => x.id === shot.tasteLevel) || {}).short || 'Balanced';
+  const tShort = shot.tasteLevel != null ? ((D.TASTE_LEVELS.find(x => x.id === shot.tasteLevel) || {}).short || '') : '';
+  const vShort = shot.verdict != null ? `${shot.verdict}/5` : '';
+  const ratingBadge = [tShort, vShort].filter(Boolean).join(', ') || 'Unrated';
   const ratio = D.calcRatio(shot.yieldG, shot.dose);
   const flow = D.calcFlowRate(shot.yieldG, shot.timeS);
   showModal(`
@@ -504,7 +511,7 @@ export function renderCoachModal(bean, shot, res) {
             <div style="font-size:16px;font-weight:700;letter-spacing:-0.02em;">${esc(bean.name)}</div>
           </div>
         </div>
-        <span style="font-size:12px;font-weight:600;color:var(--accent);">${esc(tShort)}, ${shot.verdict}/5</span>
+        <span style="font-size:12px;font-weight:600;color:var(--accent);">${esc(ratingBadge)}</span>
       </div>
       <div class="mono num" style="font-size:12px;color:var(--slate);">
         Dial ${shot.grind} &middot; ${shot.yieldG} g in ${shot.timeS} s first-drop${ratio ? ' · ' + ratio : ''}${flow != null ? ' · ' + flow.toFixed(2) + ' g/s' : ''}

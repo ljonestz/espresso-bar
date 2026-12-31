@@ -19,11 +19,24 @@
   const VERDICT_LABELS = { 1: 'Off', 2: 'Weak', 3: 'Close', 4: 'Good', 5: 'Dialed' };
   const SHOT_TAGS = ['Channeled', 'Thin', 'Harsh', 'Woody'];
 
-  const TOD_META = {
-    morning: { label: 'Morning', clock: '08:30', slot: 1 },
-    afternoon: { label: 'Afternoon', clock: '14:15', slot: 2 },
-    evening: { label: 'Evening', clock: '19:45', slot: 3 }
+  const SLOT_META = {
+    1: { key: 'med-dark', label: 'Med-Dark' },
+    2: { key: 'light', label: 'Light' },
+    3: { key: 'decaf', label: 'Decaf' }
   };
+
+  const TOD_META = {
+    morning: { label: 'Med-Dark', clock: '08:30', slot: 1 },
+    afternoon: { label: 'Light', clock: '14:15', slot: 2 },
+    evening: { label: 'Decaf', clock: '19:45', slot: 3 }
+  };
+
+  function beanCategorySlot(bean) {
+    if (!bean) return 1;
+    if (bean.decaf) return 3;
+    if (String(bean.roast || '').toLowerCase() === 'light') return 2;
+    return 1;
+  }
 
   /**
    * Real coffee lineup pulled from Lindsey's Gemini Coffee notebook (Dec 2026).
@@ -459,7 +472,7 @@
   function calcFlowRate(yieldG, timeS) {
     const y = Number(yieldG);
     const t = Number(timeS);
-    if (!Number.isFinite(y) || !Number.isFinite(t) || y <= 0 || t <= 0) return null;
+    if (!Number.isFinite(y) || !Number.isFinite(t) || y < 0 || t <= 0) return null;
     return Math.round((y / t) * 100) / 100;
   }
 
@@ -619,14 +632,20 @@
     let rationale = 'Keep current machine settings for the next pull.';
     const tempIdx = TEMPS.indexOf(shot.temp);
     const prev = bean.lastShot;
-    const t = Number(shot.tasteLevel);
+    const hasTaste = shot.tasteLevel != null && shot.tasteLevel !== '' && Number.isFinite(Number(shot.tasteLevel));
+    const t = hasTaste ? Number(shot.tasteLevel) : null;
+    const verdict = shot.verdict != null && shot.verdict !== '' && Number.isFinite(Number(shot.verdict)) ? Number(shot.verdict) : null;
     const y = Number(shot.yieldG);
     const timeS = Number(shot.timeS);
     const yMin = Number(bean.targetYieldMin) || 34;
     const yMax = Number(bean.targetYieldMax) || 38;
+    const yMid = midTarget(yMin, yMax, 36);
     const tMin = Number(bean.targetTimeMin) || 25;
     const tMax = Number(bean.targetTimeMax) || 29;
     const tMid = midTarget(tMin, tMax, 27);
+    const targetFlow = yMid / Math.max(1, tMid);
+    const actualFlow = timeS > 0 ? Math.max(0, y) / timeS : 0;
+    const flowRatio = targetFlow > 0 ? actualFlow / targetFlow : 1;
     const fastCutoff = tMin - 1;
     const veryFastCutoff = Math.max(8, tMin - 5);
     const slowCutoff = tMax + 2;
@@ -636,21 +655,38 @@
     if (tags.includes('Channeled')) {
       action = `Hold ${nextGrind}, fix puck prep`;
       rationale = 'Channeling skews post-drip flow and taste. Focus on distribution and tamp before changing the dial.';
-    } else if (shot.verdict === 5) {
+    } else if (verdict === 5) {
       action = `Dialed in at 5/5 (Grind ${nextGrind}, ${nextTemp} temp)`;
       rationale = `Sweet spot locked at Grind ${nextGrind}, ${nextTemp} temp, ${strengthLabel(nextStrength)} strength.`;
-    } else if ((t >= 4 || tags.includes('Woody') || tags.includes('Harsh')) && y > yMax + 3) {
+    } else if (flowRatio < 0.42 || (y < yMin * 0.5 && timeS >= tMin - 2)) {
+      const delta = (flowRatio < 0.42 || y <= 10) ? 3 : 2;
+      nextGrind = clamp(nextGrind + delta, 1, 25);
+      action = `Grind coarser: ${shot.grind} -> ${nextGrind} (choked)`;
+      rationale = `Severely choked flow (${y} g in ${timeS} s, ${actualFlow.toFixed(2)} g/s vs ~${targetFlow.toFixed(2)} g/s target). Open the grind ${delta} clicks to restore flow.`;
+    } else if (flowRatio < 0.72 && (y < yMin - 3 || timeS > slowCutoff)) {
+      nextGrind = clamp(nextGrind + 2, 1, 25);
+      action = `Grind coarser: ${shot.grind} -> ${nextGrind} (restricted flow)`;
+      rationale = `Flow was heavily restricted (${y} g in ${timeS} s, ${actualFlow.toFixed(2)} g/s vs ~${targetFlow.toFixed(2)} g/s target). Open the grind 2 clicks before chasing taste or yield.`;
+    } else if (y < yMin - 3 && flowRatio >= 0.80 && flowRatio <= 1.35 && (t == null || t <= 2)) {
+      nextManualStop = true;
+      nextYieldMin = yMin;
+      nextYieldMax = yMax;
+      action = `Let pull reach ${yMin}-${yMax} g (short by ${Math.round(yMin - y)} g)`;
+      rationale = `Flow rate looks healthy (${actualFlow.toFixed(2)} g/s), but yield stopped short (${y} g vs ${yMin}-${yMax} g target). Pull to target yield before grinding finer.`;
+    } else if (timeS < veryFastCutoff || (flowRatio > 1.6 && timeS < tMin - 2)) {
+      const prevWasChoked = prev && Number(prev.grind) === nextGrind - 1 && (Number(prev.timeS) > tMax || (Number(prev.yieldG) / Math.max(1, Number(prev.timeS))) < targetFlow * 0.75);
+      const delta = prevWasChoked ? 1 : ((flowRatio > 1.85 && timeS <= Math.max(8, tMin - 10)) ? 2 : 1);
+      nextGrind = clamp(nextGrind - delta, 1, 25);
+      action = `Grind finer: ${shot.grind} -> ${nextGrind} (too fast)`;
+      rationale = (t != null && t >= 4)
+        ? `Shot ran very fast (${timeS} s, ${actualFlow.toFixed(2)} g/s vs ~${targetFlow.toFixed(2)} g/s target) - bitterness at this speed usually comes from channeling. Grind finer and check puck prep.`
+        : `Shot ran very fast (${y} g in ${timeS} s, ${actualFlow.toFixed(2)} g/s vs ~${targetFlow.toFixed(2)} g/s target). Finer grind slows flow into the ${tMin}-${tMax} s window.`;
+    } else if (((t != null && t >= 4) || tags.includes('Woody') || tags.includes('Harsh')) && y > yMax + 3) {
       nextManualStop = true;
       nextYieldMin = yMin;
       nextYieldMax = yMax;
       action = `Stop earlier at ${yMin}-${yMax} g (overshot by ${Math.round(y - yMax)} g)`;
       rationale = `Yield ran long (${y} g vs ${yMin}-${yMax} g target). Cut the pull on the scale before changing grind or temp.`;
-    } else if (t <= 2 && y < yMin - 3) {
-      nextManualStop = true;
-      nextYieldMin = yMin;
-      nextYieldMax = yMax;
-      action = `Let pull reach ${yMin}-${yMax} g (short by ${Math.round(yMin - y)} g)`;
-      rationale = `Yield stopped short (${y} g vs ${yMin}-${yMax} g target). Pull to target yield before grinding finer.`;
     } else if (tags.includes('Woody')) {
       if (tempIdx > 0) {
         nextTemp = TEMPS[tempIdx - 1];
@@ -673,7 +709,9 @@
         rationale = 'Already at Low temp and Highest strength. Cutting the pull short removes woodiness.';
       }
     } else if (
+      hasTaste &&
       prev &&
+      prev.tasteLevel != null &&
       Math.abs(Number(prev.grind) - nextGrind) === 1 &&
       ((prev.tasteLevel <= 2 && t >= 4) || (prev.tasteLevel >= 4 && t <= 2))
     ) {
@@ -698,8 +736,25 @@
           rationale = 'Sweet spot sits between clicks; a shorter, stronger ratio cuts over-extraction.';
         }
       }
+    } else if (!hasTaste) {
+      if (timeS > slowCutoff || flowRatio < 0.82) {
+        nextGrind = clamp(nextGrind + 1, 1, 25);
+        action = `Grind coarser: ${shot.grind} -> ${nextGrind}`;
+        rationale = `Flow ran slow (${y} g in ${timeS} s, ${actualFlow.toFixed(2)} g/s vs ~${targetFlow.toFixed(2)} g/s target). No taste logged, so opening 1 click aims for the ${tMin}-${tMax} s window.`;
+      } else if (timeS < fastCutoff || flowRatio > 1.25) {
+        nextGrind = clamp(nextGrind - 1, 1, 25);
+        action = `Grind finer: ${shot.grind} -> ${nextGrind}`;
+        rationale = `Flow ran quick (${y} g in ${timeS} s, ${actualFlow.toFixed(2)} g/s vs ~${targetFlow.toFixed(2)} g/s target). No taste logged, so tightening 1 click slows into the ${tMin}-${tMax} s window.`;
+      } else {
+        action = `Hold ${nextGrind}, log taste next pull`;
+        rationale = `Flow (${actualFlow.toFixed(2)} g/s) landed near the ${tMin}-${tMax} s target window. Add a taste rating on the next shot to fine-tune.`;
+      }
     } else if (t === 1) {
-      if (timeS < tMax) {
+      if (timeS > slowCutoff || flowRatio < 0.78) {
+        nextGrind = clamp(nextGrind + 1, 1, 25);
+        action = `Grind coarser: ${shot.grind} -> ${nextGrind}`;
+        rationale = `Very sour with slow/restricted flow (${actualFlow.toFixed(2)} g/s vs ~${targetFlow.toFixed(2)} g/s target). Grinding finer worsens choking; open the grind to extract evenly.`;
+      } else if (timeS < tMax) {
         const delta = timeS < veryFastCutoff ? 2 : 1;
         nextGrind = clamp(nextGrind - delta, 1, 25);
         action = `Grind finer: ${shot.grind} -> ${nextGrind}`;
@@ -711,7 +766,11 @@
         rationale = `Strong sourness even at ${timeS} s from first drop; finer grind and warmer water extract more.`;
       }
     } else if (t === 2) {
-      if (timeS < fastCutoff) {
+      if (timeS > slowCutoff || flowRatio < 0.78) {
+        nextGrind = clamp(nextGrind + 1, 1, 25);
+        action = `Grind coarser: ${shot.grind} -> ${nextGrind}`;
+        rationale = `Slightly sour with slow flow (${actualFlow.toFixed(2)} g/s vs ~${targetFlow.toFixed(2)} g/s target). Open the grind slightly so water extracts evenly.`;
+      } else if (timeS < fastCutoff) {
         nextGrind = clamp(nextGrind - 1, 1, 25);
         action = `Grind finer: ${shot.grind} -> ${nextGrind}`;
         rationale = `Slightly sour and fast (${timeS} s vs ${tMin}-${tMax} s first-drop target). One click finer lands closer.`;
@@ -723,12 +782,20 @@
         nextStrength = nextStrength - 1;
         action = `Lengthen ratio: strength -> ${strengthLabel(nextStrength)}`;
         rationale = 'Time and temp are already high; a longer ratio lifts sweetness.';
+      } else {
+        nextGrind = clamp(nextGrind - 1, 1, 25);
+        action = `Grind finer: ${shot.grind} -> ${nextGrind}`;
+        rationale = 'Temp and strength are maxed out; one click finer pushes extraction up.';
       }
     } else if (t === 4) {
-      if (timeS > slowCutoff) {
+      if (timeS > slowCutoff || flowRatio < 0.82) {
         nextGrind = clamp(nextGrind + 1, 1, 25);
         action = `Grind coarser: ${shot.grind} -> ${nextGrind}`;
         rationale = `Slightly bitter and slow (${timeS} s vs ${tMin}-${tMax} s first-drop target). One click coarser opens flow.`;
+      } else if (timeS < fastCutoff) {
+        nextGrind = clamp(nextGrind - 1, 1, 25);
+        action = `Grind finer: ${shot.grind} -> ${nextGrind}`;
+        rationale = `Slightly bitter yet fast (${timeS} s vs ${tMin}-${tMax} s) often points to uneven channeling. Tighten grind 1 click and prep evenly.`;
       } else if (tempIdx > 0) {
         nextTemp = TEMPS[tempIdx - 1];
         action = `Lower temp: ${shot.temp} -> ${nextTemp}`;
@@ -737,6 +804,17 @@
         nextStrength = nextStrength + 1;
         action = `Shorten ratio: strength -> ${strengthLabel(nextStrength)}`;
         rationale = 'Higher strength shortens the pull to cut tail-end bitterness.';
+      } else if (y > 24) {
+        nextManualStop = true;
+        const cutTo = Math.max(22, y - 3);
+        nextYieldMin = Math.max(20, cutTo - 2);
+        nextYieldMax = cutTo;
+        action = `Stop earlier at ${nextYieldMin}-${nextYieldMax} g`;
+        rationale = 'Already at Low temp and Highest strength. Stopping ~3 g earlier trims bitterness.';
+      } else {
+        nextGrind = clamp(nextGrind + 1, 1, 25);
+        action = `Grind coarser: ${shot.grind} -> ${nextGrind}`;
+        rationale = 'Already at Low temp and Highest strength. One click coarser softens bitterness.';
       }
     } else if (t === 5 || tags.includes('Harsh')) {
       if (timeS > tMax) {
@@ -761,7 +839,7 @@
           action = `Grind finer: ${shot.grind} -> ${nextGrind}`;
           rationale = 'One click finer thickens body while keeping flavor balanced.';
         }
-      } else if (shot.verdict === 4) {
+      } else if (verdict === 4) {
         action = `Hold ${nextGrind}, ${nextTemp} temp (very close)`;
         rationale = 'Balanced 4/5 pull. Repeat once to confirm.';
       } else {
@@ -807,6 +885,7 @@
     TASTE_LEVELS,
     VERDICT_LABELS,
     SHOT_TAGS,
+    SLOT_META,
     TOD_META,
     SEED_BEANS,
     SEED_SHOTS,
@@ -817,6 +896,7 @@
     daysBetween,
     effectiveAge,
     beanStorageMode,
+    beanCategorySlot,
     calcRatio,
     calcFlowRate,
     formatYieldTarget,

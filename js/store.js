@@ -101,6 +101,18 @@ export function sanitizeShot(raw) {
   const id = typeof raw.id === 'string' && raw.id.trim() ? raw.id.trim().slice(0, 80) : '';
   const beanId = typeof raw.beanId === 'string' && raw.beanId.trim() ? raw.beanId.trim().slice(0, 80) : '';
   if (!id || !beanId) return null;
+  const rawY = raw.yieldG;
+  const parsedY = (rawY !== null && rawY !== undefined && rawY !== '' && Number.isFinite(Number(rawY)))
+    ? D.clamp(Math.round(Number(rawY)), 0, 100)
+    : 36;
+  const rawT = raw.tasteLevel;
+  const parsedT = (rawT !== null && rawT !== undefined && rawT !== '' && Number.isFinite(Number(rawT)) && Number(rawT) >= 1 && Number(rawT) <= 5)
+    ? Math.round(Number(rawT))
+    : null;
+  const rawV = raw.verdict;
+  const parsedV = (rawV !== null && rawV !== undefined && rawV !== '' && Number.isFinite(Number(rawV)) && Number(rawV) >= 1 && Number(rawV) <= 5)
+    ? Math.round(Number(rawV))
+    : null;
   return {
     ...raw,
     id,
@@ -110,10 +122,10 @@ export function sanitizeShot(raw) {
     temp: D.TEMPS.includes(raw.temp) ? raw.temp : 'Med',
     strength: D.clamp(Math.round(Number(raw.strength) || 3), 1, 3),
     dose: D.clamp(Math.round((Number(raw.dose) || 18) * 2) / 2, 14, 24),
-    yieldG: D.clamp(Math.round(Number(raw.yieldG) || 36), 10, 100),
+    yieldG: parsedY,
     timeS: D.clamp(Math.round(Number(raw.timeS) || 27), 5, 70),
-    tasteLevel: D.clamp(Math.round(Number(raw.tasteLevel) || 3), 1, 5),
-    verdict: D.clamp(Math.round(Number(raw.verdict) || 3), 1, 5),
+    tasteLevel: parsedT,
+    verdict: parsedV,
     tags: Array.isArray(raw.tags) ? raw.tags.map(t => String(t).slice(0, 32)).slice(0, 10) : [],
     at: String(raw.at || '').slice(0, 32),
     createdAt: typeof raw.createdAt === 'string' ? raw.createdAt.slice(0, 40) : '',
@@ -151,26 +163,92 @@ export function enforceUniqueSlots(beans) {
   return out;
 }
 
+function latestBeanActivityMs(bean, shots) {
+  let latest = Date.parse(bean.updatedAt || 0) || 0;
+  if (bean.lastShot) {
+    const ls = Date.parse(bean.lastShot.createdAt || bean.lastShot.at || 0) || 0;
+    if (ls > latest) latest = ls;
+  }
+  if (Array.isArray(shots)) {
+    for (const s of shots) {
+      if (s.beanId === bean.id) {
+        const st = Date.parse(s.createdAt || s.at || 0) || 0;
+        if (st > latest) latest = st;
+      }
+    }
+  }
+  return latest;
+}
+
+export function syncCategorySlots(beans, shots) {
+  const out = beans.map(b => ({ ...b, slot: 0 }));
+  for (let slot = 1; slot <= 3; slot++) {
+    const candidates = out.filter(b => D.beanCategorySlot(b) === slot);
+    if (candidates.length === 0) continue;
+    candidates.sort((a, b) => latestBeanActivityMs(b, shots) - latestBeanActivityMs(a, shots));
+    candidates[0].slot = slot;
+  }
+  return out;
+}
+
 export function loadState() {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (raw) {
       const parsed = sanitizeStatePayload(JSON.parse(raw));
       if (parsed && parsed.beans.length > 0) {
-        parsed.beans = enforceUniqueSlots(parsed.beans);
+        parsed.beans = syncCategorySlots(parsed.beans, parsed.shots);
         return parsed;
       }
     }
   } catch (e) {}
-  return D.cloneSeedState();
+  const seed = D.cloneSeedState();
+  seed.beans = syncCategorySlots(seed.beans, seed.shots);
+  return seed;
+}
+
+export const DEFAULT_SYNC_REPO = 'ljonestz/espresso-bar';
+export const DEFAULT_SYNC_BRANCH = 'data';
+export const DEFAULT_SYNC_PATH = 'bar-data.json';
+
+export function isSyncConfigured(cfg) {
+  const c = cfg || {};
+  if (!c.token || !String(c.token).trim()) return false;
+  if (c.mode === 'gist') return Boolean(c.gistId && String(c.gistId).trim());
+  return Boolean((c.repo || DEFAULT_SYNC_REPO).trim() && (c.branch || DEFAULT_SYNC_BRANCH).trim() && (c.path || DEFAULT_SYNC_PATH).trim());
 }
 
 export function loadSyncConfig() {
+  const base = {
+    mode: 'repo',
+    repo: DEFAULT_SYNC_REPO,
+    branch: DEFAULT_SYNC_BRANCH,
+    path: DEFAULT_SYNC_PATH,
+    gistId: '',
+    token: '',
+    filename: 'espresso-bar-data.json',
+    lastSyncedAt: ''
+  };
   try {
     const raw = localStorage.getItem(SYNC_CONFIG_KEY);
-    if (raw) return JSON.parse(raw);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === 'object') {
+        const inferredMode = parsed.mode === 'repo' || parsed.mode === 'gist'
+          ? parsed.mode
+          : (parsed.gistId ? 'gist' : 'repo');
+        return {
+          ...base,
+          ...parsed,
+          mode: inferredMode,
+          repo: parsed.repo || DEFAULT_SYNC_REPO,
+          branch: parsed.branch || DEFAULT_SYNC_BRANCH,
+          path: parsed.path || DEFAULT_SYNC_PATH
+        };
+      }
+    }
   } catch (e) {}
-  return { gistId: '', token: '', filename: 'espresso-bar-data.json', lastSyncedAt: '' };
+  return base;
 }
 
 const initialSyncConfig = loadSyncConfig();
@@ -181,7 +259,7 @@ export const app = {
   syncConfig: initialSyncConfig,
   aiConfig: initialAiConfig,
   aiKeyStatus: { mode: initialAiConfig.apiKey ? 'ok' : 'idle', text: initialAiConfig.apiKey ? (initialAiConfig.model || 'Key saved') : 'Not configured' },
-  syncStatus: { mode: initialSyncConfig.gistId && initialSyncConfig.token ? 'idle' : 'local', text: initialSyncConfig.gistId ? 'Ready' : 'Local' },
+  syncStatus: { mode: isSyncConfigured(initialSyncConfig) ? 'idle' : 'local', text: isSyncConfigured(initialSyncConfig) ? 'Ready' : 'Local' },
   screen: 'bar',
   heroOverrideId: '',
   loggingBeanId: null,
@@ -203,6 +281,10 @@ export const app = {
   bagScanState: createEmptyBagScanState(),
   aiKeyDraft: initialAiConfig.apiKey || '',
   aiKeyError: '',
+  syncModeDraft: initialSyncConfig.mode || 'repo',
+  syncRepoDraft: initialSyncConfig.repo || DEFAULT_SYNC_REPO,
+  syncBranchDraft: initialSyncConfig.branch || DEFAULT_SYNC_BRANCH,
+  syncPathDraft: initialSyncConfig.path || DEFAULT_SYNC_PATH,
   syncGistDraft: initialSyncConfig.gistId || '',
   syncTokenDraft: initialSyncConfig.token || '',
   aiChat: { open: false, beanId: '', threadsByBean: {}, loading: false, streamingText: '', pendingShotByBean: {}, error: '', lastFailedPrompt: '' },
@@ -287,13 +369,14 @@ export function shelfBeans() {
 
 export function todBean() {
   const act = activeBeans();
+  if (act.length === 0) return null;
   if (app.heroOverrideId) {
     const overridden = act.find(b => b.id === app.heroOverrideId);
     if (overridden) return overridden;
     app.heroOverrideId = '';
   }
-  const targetSlot = D.TOD_META[currentTodKey()].slot;
-  return act.find(b => b.slot === targetSlot) || act[0];
+  const lastPulled = app.state.lastPulledBeanId ? act.find(b => b.id === app.state.lastPulledBeanId) : null;
+  return lastPulled || act[0];
 }
 
 export function beanAgeText(bean) {
@@ -333,6 +416,7 @@ export function saveLoggedShot(bean, shotData, adviceText) {
   bean.updatedAt = createdAt;
   app.state.lastPulledBeanId = bean.id;
   app.state.shots.unshift(shotRecord);
+  app.state.beans = syncCategorySlots(app.state.beans, app.state.shots);
   saveState();
   return shotRecord;
 }

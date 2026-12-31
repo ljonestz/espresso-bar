@@ -2,27 +2,27 @@ import {
   app,
   esc,
   tempPillHtml,
-  currentTodKey,
   activeBeans,
   shelfBeans,
   todBean,
   beanAgeText,
-  findBean
-} from './store.js?v=12';
-import { ensureAudio, triggerTickHaptic } from './haptics.js?v=12';
+  findBean,
+  isSyncConfigured,
+  DEFAULT_SYNC_REPO,
+  DEFAULT_SYNC_BRANCH,
+  DEFAULT_SYNC_PATH
+} from './store.js?v=13';
+import { ensureAudio, triggerTickHaptic } from './haptics.js?v=13';
 
 const I = window.EspressoIcons;
 const D = window.EspressoData;
 const T = window.EspressoTips;
 const AI = window.EspressoAI;
 
-const SLOT_NAMES = { 1: 'Morning', 2: 'Afternoon', 3: 'Evening' };
+const SLOT_NAMES = { 1: 'Med-Dark', 2: 'Light', 3: 'Decaf' };
 const SLOT_RATIO_HINTS = { 3: '1:2', 2: '1:2.5', 1: 'Lungo' };
 
 export function renderTopbar() {
-  const todKey = currentTodKey();
-  const todMeta = D.TOD_META[todKey];
-  const todLabel = app.state.todOverride ? todMeta.label : `Auto: ${todMeta.label}`;
   const shelfCount = shelfBeans().length;
   const isBar = app.screen === 'bar' || app.screen === 'log';
 
@@ -32,12 +32,7 @@ export function renderTopbar() {
       <div class="brand-group">
         <button class="brand-mark-btn" type="button" data-action="go" data-screen="bar" title="On Bar">
           ${I.brandMark(20)}
-          <span class="brand-name">${app.screen === 'bar' ? '<span class="mobile-title-only">On Bar</span><span class="desktop-title-only">L\'s Espresso Bar</span>' : 'L\'s Espresso Bar'}</span>
-        </button>
-        <button class="tod-pill" type="button" data-action="cycleTod" title="Click to cycle time-of-day preview" aria-label="Time of day: ${esc(todLabel)}">
-          ${I.todIcon(todMeta.slot, 12)}
-          <span class="tod-text-desktop">${esc(todLabel)}</span>
-          <span class="tod-text-mobile">${esc(app.state.todOverride ? todMeta.label : 'Auto')}</span>
+          <span class="brand-name">L's Espresso Bar</span>
         </button>
       </div>
 
@@ -102,7 +97,7 @@ function renderSweetSpotBar(label, min, max, lastVal, unit) {
   const safeMin = Number(min) || 0;
   const safeMax = Math.max(safeMin, Number(max) || safeMin);
   const pad = Math.max(5, Math.round((safeMax - safeMin) * 1.45));
-  const scaleMin = Math.max(4, safeMin - pad);
+  const scaleMin = Math.max(0, safeMin - pad);
   const scaleMax = safeMax + pad;
   const span = Math.max(1, scaleMax - scaleMin);
   const zoneLeft = D.clamp(((safeMin - scaleMin) / span) * 100, 0, 96);
@@ -110,6 +105,7 @@ function renderSweetSpotBar(label, min, max, lastVal, unit) {
   const hasLast = lastVal != null && Number.isFinite(Number(lastVal));
   const numLast = hasLast ? Number(lastVal) : null;
   const dotLeft = hasLast ? D.clamp(((numLast - scaleMin) / span) * 100, 3, 97) : null;
+  const labelShift = hasLast ? (dotLeft < 10 ? -15 : (dotLeft > 90 ? -85 : -50)) : -50;
   const inZone = hasLast && numLast >= safeMin && numLast <= safeMax;
   const rangeText = safeMin === safeMax ? `${safeMin} ${unit}` : `${safeMin}–${safeMax} ${unit}`;
 
@@ -118,11 +114,13 @@ function renderSweetSpotBar(label, min, max, lastVal, unit) {
       <div class="range-bar-meta num">
         <span class="range-bar-label">${esc(label)}</span>
         <span class="range-bar-target">${esc(rangeText)}</span>
-        <span class="range-bar-last ${hasLast ? (inZone ? 'in-zone' : 'out-zone') : ''}">${hasLast ? `${numLast} ${unit}` : '—'}</span>
       </div>
-      <div class="range-track" role="img" aria-label="${esc(label)} target ${esc(rangeText)}${hasLast ? `, last shot ${numLast} ${unit}` : ''}">
-        <span class="range-zone" style="left:${zoneLeft.toFixed(1)}%;width:${zoneWidth.toFixed(1)}%"></span>
-        ${hasLast ? `<span class="range-dot ${inZone ? 'in-zone' : 'out-zone'}" style="left:${dotLeft.toFixed(1)}%"></span>` : ''}
+      <div class="range-track-wrap">
+        ${hasLast ? `<span class="range-dot-label ${inZone ? 'in-zone' : 'out-zone'} num" style="left:${dotLeft.toFixed(1)}%;transform:translateX(${labelShift}%)">${numLast} ${unit}</span>` : ''}
+        <div class="range-track" role="img" aria-label="${esc(label)} target ${esc(rangeText)}${hasLast ? `, last shot ${numLast} ${unit}` : ''}">
+          <span class="range-zone" style="left:${zoneLeft.toFixed(1)}%;width:${zoneWidth.toFixed(1)}%"></span>
+          ${hasLast ? `<span class="range-dot ${inZone ? 'in-zone' : 'out-zone'}" style="left:${dotLeft.toFixed(1)}%"></span>` : ''}
+        </div>
       </div>
     </div>
   `;
@@ -136,7 +134,7 @@ export function renderBar() {
       <div class="empty-state-wrap">
         <div class="glass-card empty-state-card">
           <div class="empty-state-title">No Active Coffees on Bar</div>
-          <p class="empty-state-desc">Add a bag to assign your Morning, Afternoon, or Evening slot and get an ES501 starting dial.</p>
+          <p class="empty-state-desc">Add a bag to populate your Med-Dark, Light, or Decaf slot and get an ES501 starting dial.</p>
           <button class="btn primary" type="button" data-action="go" data-screen="newbag">${I.uiIcon('plus', 15)}<span>Add New Bag</span></button>
         </div>
       </div>
@@ -193,7 +191,7 @@ export function renderBar() {
             ${grindChanged
               ? `<span class="delta-inline">Dial ${ghostGrind} &rarr; ${hero.grind}${needsPurge ? ' &middot; Purge ~2 g' : ''}</span>`
               : (lastShot
-                ? `<span class="verdict-inline ${isLocked ? 'locked' : ''}">${isLocked ? 'Locked 5/5' : `Last ${lastShot.verdict}/5`}</span>`
+                ? `<span class="verdict-inline ${isLocked ? 'locked' : ''}">${isLocked ? 'Locked 5/5' : (lastShot.verdict != null ? `Last ${lastShot.verdict}/5` : 'Last Unrated')}</span>`
                 : `<span class="verdict-inline">Ready</span>`)}
           </div>
         </div>
@@ -205,7 +203,7 @@ export function renderBar() {
               <div class="instrument-name">${esc(hero.name)}</div>
               <div class="instrument-meta-row">
                 ${I.roastPips(hero.roast)}
-                <span class="instrument-slot-label">${SLOT_NAMES[hero.slot]} Slot</span>
+                <span class="instrument-slot-label">${SLOT_NAMES[hero.slot]}</span>
               </div>
             </button>
             <div class="instrument-head-actions">
@@ -269,8 +267,8 @@ export function renderBar() {
         </div>
 
         ${others.length > 0 ? `
-          <section class="other-slots-section" aria-label="Other slots today">
-            <div class="section-divider-lbl">Other Slots Today</div>
+          <section class="other-slots-section" aria-label="Other categories">
+            <div class="section-divider-lbl">Other Categories</div>
             <div class="other-slots-grid">
               ${others.map(b => {
                 const changes = D.computeSwitchChanges(lastBean, b);
@@ -602,7 +600,7 @@ export function renderLogger() {
 
       <div class="logger-grid">
         <div class="glass-card logger-left">
-          ${renderWheelHtml('yieldG', 20, 65, d.yieldG, 'g', 'Yield Out')}
+          ${renderWheelHtml('yieldG', 0, 65, d.yieldG, 'g', 'Yield Out')}
           ${renderWheelHtml('timeS', 5, 70, d.timeS, 's', 'First-Drop Time', timerBtnHtml)}
           <div class="live-telemetry-pill num" id="liveTelemetryPill">${formatLiveTelemetry(d)}</div>
 
@@ -652,7 +650,7 @@ export function renderLogger() {
 
         <div class="glass-card logger-right">
           <div>
-            <div class="field-label" style="margin-bottom:7px;">Taste</div>
+            <div class="field-label" style="margin-bottom:7px;">Taste <span class="field-optional">(optional)</span></div>
             <div class="taste-grid">
               ${D.TASTE_LEVELS.map(t => `
                 <button type="button" class="taste-btn ${d.tasteLevel === t.id ? 'on' : ''}" data-action="setLogField" data-field="tasteLevel" data-val="${t.id}" data-type="number">
@@ -664,7 +662,7 @@ export function renderLogger() {
           </div>
 
           <div>
-            <div class="field-label" style="margin-bottom:7px;">Verdict</div>
+            <div class="field-label" style="margin-bottom:7px;">Verdict <span class="field-optional">(optional)</span></div>
             <div class="verdict-grid">
               ${[1, 2, 3, 4, 5].map(v => `
                 <button type="button" class="v-btn num ${d.verdict === v ? 'on' : ''}" data-action="setLogField" data-field="verdict" data-val="${v}" data-type="number">
@@ -794,9 +792,12 @@ export function renderNewBag() {
               </div>
             ` : ''}
             <div class="field ${storageMode === 'fresh' ? 'full' : ''}">
-              <label for="newBagTargetSlot">Assign To</label>
+              <label for="newBagTargetSlot">Category</label>
               <select id="newBagTargetSlot" data-change="setBag" data-field="targetSlot" data-type="number">
-                ${active.map(a => `<option value="${a.slot}" ${app.bagDraft.targetSlot === a.slot ? 'selected' : ''}>Slot ${a.slot} (replaces ${esc(a.name)})</option>`).join('')}
+                ${[1, 2, 3].map(slot => {
+                  const cur = active.find(a => a.slot === slot);
+                  return `<option value="${slot}" ${app.bagDraft.targetSlot === slot ? 'selected' : ''}>${SLOT_NAMES[slot]}${cur ? ` (replaces ${esc(cur.name)})` : ''}</option>`;
+                }).join('')}
                 <option value="0" ${app.bagDraft.targetSlot === 0 ? 'selected' : ''}>Save to Shelf</option>
               </select>
             </div>
@@ -887,7 +888,7 @@ export function renderShelf() {
         ${shelf.length === 0 ? `
           <div class="glass-card empty-state-card">
             <div class="empty-state-title">Your Shelf is Empty</div>
-            <p class="empty-state-desc">Store resting or backup bags here and swap them into Morning, Afternoon, or Evening anytime.</p>
+            <p class="empty-state-desc">Store resting or backup bags here and swap them into Med-Dark, Light, or Decaf anytime.</p>
             <button class="btn primary" type="button" data-action="go" data-screen="newbag">${I.uiIcon('plus', 15)}<span>Add New Bag</span></button>
           </div>
         ` : ''}
@@ -911,7 +912,7 @@ export function renderShelf() {
             </div>
             <div class="list-actions">
               <button class="btn sm" type="button" data-action="editBean" data-id="${esc(b.id)}">Edit</button>
-              ${active.map(a => `<button class="btn sm" type="button" data-action="swapShelfIntoSlot" data-id="${esc(b.id)}" data-slot="${a.slot}">Slot ${a.slot}</button>`).join('')}
+              ${[1, 2, 3].map(slot => `<button class="btn sm" type="button" data-action="swapShelfIntoSlot" data-id="${esc(b.id)}" data-slot="${slot}">${SLOT_NAMES[slot]}</button>`).join('')}
             </div>
           </div>
         `).join('')}
@@ -947,7 +948,9 @@ export function renderHistory() {
           </div>
         ` : ''}
         ${list.map(s => {
-          const tLabel = (D.TASTE_LEVELS.find(x => x.id === s.tasteLevel) || {}).short || 'Balanced';
+          const tLabel = s.tasteLevel != null ? ((D.TASTE_LEVELS.find(x => x.id === s.tasteLevel) || {}).short || '') : '';
+          const vLabel = s.verdict != null ? `${s.verdict}/5` : '';
+          const ratingStr = [tLabel, vLabel].filter(Boolean).join(', ') || 'Unrated';
           const ratio = D.calcRatio(s.yieldG, s.dose || app.state.defaultDose);
           const flow = D.calcFlowRate(s.yieldG, s.timeS);
           return `
@@ -966,7 +969,7 @@ export function renderHistory() {
                   <span class="mono" style="font-size:12.5px;font-weight:600;">Dial ${s.grind}, ${s.yieldG} g in ${s.timeS} s</span>
                 </div>
                 <div style="display:flex;align-items:center;gap:8px;font-size:12px;color:var(--slate);">
-                  <span>${ratio ? ratio : ''}${flow != null ? ` · ${flow.toFixed(2)} g/s` : ''} &middot; ${esc(tLabel)}, ${s.verdict}/5</span>
+                  <span>${ratio ? ratio : ''}${flow != null ? ` · ${flow.toFixed(2)} g/s` : ''} &middot; ${esc(ratingStr)}</span>
                   <button class="btn sm danger list-del-btn" type="button" data-action="deleteShot" data-id="${esc(s.id)}" title="Delete shot">Delete</button>
                 </div>
               </div>
@@ -983,6 +986,9 @@ export function renderSettings() {
     ? `Auto (currently ${app.aiConfig.model})`
     : 'Auto (best Flash)';
   const themeMode = app.state.theme || 'auto';
+  const syncMode = app.syncModeDraft || app.syncConfig.mode || 'repo';
+  const syncReady = isSyncConfigured(app.syncConfig);
+  const repoLabel = `${app.syncRepoDraft || DEFAULT_SYNC_REPO} (${app.syncBranchDraft || DEFAULT_SYNC_BRANCH}/${app.syncPathDraft || DEFAULT_SYNC_PATH})`;
   return `
     <div class="subscreen">
       <div class="sub-head">
@@ -991,7 +997,7 @@ export function renderSettings() {
             <button class="back-btn" type="button" data-action="go" data-screen="bar">${I.uiIcon('chevronLeft', 16)}<span>Bar</span></button>
             <span class="sub-title">Settings &amp; Sync</span>
           </div>
-          <span class="sub-meta">${app.syncConfig.gistId ? 'Gist Configured' : 'Local Storage'}</span>
+          <span class="sub-meta">${syncReady ? (app.syncConfig.mode === 'gist' ? 'Gist Configured' : 'GitHub Repo Sync') : 'Local Storage'}</span>
         </div>
       </div>
       <div class="two-col-body">
@@ -1064,27 +1070,42 @@ export function renderSettings() {
 
         <div class="glass-card logger-right settings-col">
           <div class="setting-card">
-            <div style="display:flex;align-items:center;justify-content:space-between;">
-              <span class="field-label">Cross-Device Sync (Private GitHub Gist)</span>
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+              <span class="field-label">Cross-Device Sync</span>
               ${I.cloudIcon(15)}
             </div>
-            <p class="setting-desc">
-              Zero-sleep sync across LG G6, iPhone 17, and Desktop using a dedicated Gist-only token. Changes merge safely by shot ID and work offline.
-            </p>
-            <div class="field">
-              <label for="syncGistId">Private Gist ID</label>
-              <input id="syncGistId" placeholder="e.g. a1b2c3d4e5..." value="${esc(app.syncGistDraft)}" data-input="setSyncDraft" data-field="gistId">
+            <div class="seg-group" role="group" aria-label="Sync backend" style="width:fit-content;">
+              <button type="button" class="${syncMode === 'repo' ? 'on' : ''}" data-action="setSyncMode" data-val="repo">GitHub Repo (data)</button>
+              <button type="button" class="${syncMode === 'gist' ? 'on' : ''}" data-action="setSyncMode" data-val="gist">Private Gist</button>
             </div>
-            <div class="field">
-              <label for="syncToken">Gist-Only Personal Access Token</label>
-              <input id="syncToken" type="password" placeholder="ghp_... (stored locally on this device)" value="${esc(app.syncTokenDraft)}" data-input="setSyncDraft" data-field="token">
-            </div>
+            ${syncMode === 'repo' ? `
+              <p class="setting-desc">
+                One-token sync to a dedicated <code>data</code> branch on your GitHub repo. Auto-creates the branch on first sync and merges safely by shot ID.
+              </p>
+              <div class="sync-target-badge">${esc(repoLabel)}</div>
+              <div class="field">
+                <label for="syncToken">GitHub Fine-Grained Token (Contents: Read &amp; Write)</label>
+                <input id="syncToken" type="password" placeholder="github_pat_... (stored locally on this device)" value="${esc(app.syncTokenDraft)}" data-input="setSyncDraft" data-field="token">
+              </div>
+            ` : `
+              <p class="setting-desc">
+                Sync across LG G6, iPhone 17, and Desktop using a dedicated Gist-only token. Changes merge safely by shot ID and work offline.
+              </p>
+              <div class="field">
+                <label for="syncGistId">Private Gist ID</label>
+                <input id="syncGistId" placeholder="e.g. a1b2c3d4e5..." value="${esc(app.syncGistDraft)}" data-input="setSyncDraft" data-field="gistId">
+              </div>
+              <div class="field">
+                <label for="syncToken">Gist-Only Personal Access Token</label>
+                <input id="syncToken" type="password" placeholder="ghp_... (stored locally on this device)" value="${esc(app.syncTokenDraft)}" data-input="setSyncDraft" data-field="token">
+              </div>
+            `}
             <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
               <button class="btn sm primary" type="button" data-action="saveSync">Save &amp; Sync</button>
               <button class="btn sm" type="button" data-action="syncNow" data-silent="false">${I.uiIcon('sync', 13)}<span>Sync Now</span></button>
-              ${app.syncConfig.gistId && app.syncConfig.token ? `<button class="btn sm" type="button" data-action="copyPairingLink">Copy Pairing Link</button>` : ''}
+              ${syncReady ? `<button class="btn sm" type="button" data-action="copyPairingLink">Copy Pairing Link</button>` : ''}
             </div>
-            ${app.syncConfig.gistId && app.syncConfig.token && app.aiConfig.apiKey ? `
+            ${syncReady && app.aiConfig.apiKey ? `
               <label class="pair-ai-toggle">
                 <input id="pairIncludeAi" type="checkbox">
                 <span>Include Gemini key (opt-in; treat link like a password)</span>
@@ -1114,8 +1135,8 @@ export function renderSettings() {
 }
 
 export function renderStandby() {
-  const todMeta = D.TOD_META[currentTodKey()];
   const next = todBean();
+  const catLabel = next ? (SLOT_NAMES[next.slot] || 'Bar') : 'Bar';
   const now = new Date();
   const hh = String(now.getHours()).padStart(2, '0');
   const mm = String(now.getMinutes()).padStart(2, '0');
@@ -1127,7 +1148,7 @@ export function renderStandby() {
         <div class="standby-brand">
           ${I.brandMark(20, true)}
           <span>L's Espresso Bar</span>
-          <span class="standby-tod">${esc(todMeta.label)}</span>
+          <span class="standby-tod">${esc(catLabel)}</span>
         </div>
       </div>
       <div class="standby-right">
@@ -1143,7 +1164,7 @@ export function renderStandby() {
       <div class="standby-brand">
         ${I.brandMark(20, true)}
         <span>L's Espresso Bar</span>
-        <span class="standby-tod">${esc(todMeta.label)}</span>
+        <span class="standby-tod">${esc(catLabel)}</span>
       </div>
     </div>
     <div class="standby-right">
