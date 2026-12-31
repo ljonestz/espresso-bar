@@ -1,4 +1,4 @@
-import { app } from './store.js?v=14';
+import { app } from './store.js?v=15';
 
 let audioCtx = null;
 let wakeLockRef = null;

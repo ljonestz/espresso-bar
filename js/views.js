@@ -11,8 +11,8 @@ import {
   DEFAULT_SYNC_REPO,
   DEFAULT_SYNC_BRANCH,
   DEFAULT_SYNC_PATH
-} from './store.js?v=14';
-import { ensureAudio, triggerTickHaptic } from './haptics.js?v=14';
+} from './store.js?v=15';
+import { ensureAudio, triggerTickHaptic } from './haptics.js?v=15';
 
 const I = window.EspressoIcons;
 const D = window.EspressoData;
@@ -105,8 +105,7 @@ function renderSweetSpotBar(label, min, max, lastVal, unit) {
   const hasLast = lastVal != null && Number.isFinite(Number(lastVal));
   const numLast = hasLast ? Number(lastVal) : null;
   const dotLeft = hasLast ? D.clamp(((numLast - scaleMin) / span) * 100, 3, 97) : null;
-  const labelShift = hasLast ? (dotLeft < 10 ? -15 : (dotLeft > 90 ? -85 : -50)) : -50;
-  const inZone = hasLast && numLast >= safeMin && numLast <= safeMax;
+  const labelShift = hasLast ? (dotLeft < 18 ? -10 : (dotLeft > 82 ? -90 : -50)) : -50;
   const rangeText = safeMin === safeMax ? `${safeMin} ${unit}` : `${safeMin}–${safeMax} ${unit}`;
 
   return `
@@ -116,10 +115,10 @@ function renderSweetSpotBar(label, min, max, lastVal, unit) {
         <span class="range-bar-target">${esc(rangeText)}</span>
       </div>
       <div class="range-track-wrap">
-        ${hasLast ? `<span class="range-dot-label ${inZone ? 'in-zone' : 'out-zone'} num" style="left:${dotLeft.toFixed(1)}%;transform:translateX(${labelShift}%)">${numLast} ${unit}</span>` : ''}
+        ${hasLast ? `<span class="range-last-label num" style="left:${dotLeft.toFixed(1)}%;transform:translateX(${labelShift}%)">Last ${numLast} ${unit}</span>` : ''}
         <div class="range-track" role="img" aria-label="${esc(label)} target ${esc(rangeText)}${hasLast ? `, last shot ${numLast} ${unit}` : ''}">
           <span class="range-zone" style="left:${zoneLeft.toFixed(1)}%;width:${zoneWidth.toFixed(1)}%"></span>
-          ${hasLast ? `<span class="range-dot ${inZone ? 'in-zone' : 'out-zone'}" style="left:${dotLeft.toFixed(1)}%"></span>` : ''}
+          ${hasLast ? `<span class="range-last-tick" style="left:${dotLeft.toFixed(1)}%"></span>` : ''}
         </div>
       </div>
     </div>
