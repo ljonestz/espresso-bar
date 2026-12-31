@@ -10,7 +10,7 @@ import {
   saveSyncConfig,
   showToast,
   registerAutoSync
-} from './store.js?v=13';
+} from './store.js?v=14';
 
 let syncTimer = null;
 let renderHook = () => {};
@@ -138,6 +138,16 @@ export function mergeRemoteData(localData, remoteDataRaw) {
       if (rt >= lt) beanMap.set(rb.id, rb);
     }
   }
+  const shotMap = new Map();
+  for (const s of localData.shots || []) shotMap.set(s.id, s);
+  for (const rs of remoteData.shots || []) {
+    if (!shotMap.has(rs.id)) shotMap.set(rs.id, rs);
+  }
+  const mergedShots = Array.from(shotMap.values()).sort((a, b) => {
+    const da = String(a.createdAt || a.at || '');
+    const db = String(b.createdAt || b.at || '');
+    return db.localeCompare(da);
+  });
   const mergedBeans = syncCategorySlots(Array.from(beanMap.values()), mergedShots);
   const useRemoteMeta = (Date.parse(remoteData.updatedAt || 0) || 0) > (Date.parse(localData.updatedAt || 0) || 0);
   return {
@@ -155,12 +165,20 @@ export async function syncRemote(silent) {
   return syncWithRepo(silent);
 }
 
+async function readGitHubError(res, fallback) {
+  try {
+    const err = await res.json();
+    if (err && err.message) return `${fallback} (${err.message})`;
+  } catch (e) {}
+  return fallback;
+}
+
 async function ensureRepoBranch(repo, branch, headers) {
   const refRes = await fetch(`https://api.github.com/repos/${repo}/git/ref/heads/${encodeURIComponent(branch)}`, { headers, cache: 'no-store' });
   if (refRes.ok) return;
-  if (refRes.status !== 404) throw new Error(`REF ${refRes.status}`);
+  if (refRes.status !== 404) throw new Error(await readGitHubError(refRes, `REF ${refRes.status}`));
   const mainRes = await fetch(`https://api.github.com/repos/${repo}/git/ref/heads/main`, { headers, cache: 'no-store' });
-  if (!mainRes.ok) throw new Error(`MAIN ${mainRes.status}`);
+  if (!mainRes.ok) throw new Error(await readGitHubError(mainRes, `MAIN ${mainRes.status}`));
   const mainData = await mainRes.json();
   const sha = mainData && mainData.object && mainData.object.sha;
   if (!sha) throw new Error('Missing main HEAD SHA');
@@ -169,7 +187,7 @@ async function ensureRepoBranch(repo, branch, headers) {
     headers,
     body: JSON.stringify({ ref: `refs/heads/${branch}`, sha })
   });
-  if (!createRes.ok && createRes.status !== 422) throw new Error(`BRANCH ${createRes.status}`);
+  if (!createRes.ok && createRes.status !== 422) throw new Error(await readGitHubError(createRes, `BRANCH ${createRes.status}`));
 }
 
 export async function syncWithRepo(silent, isRetry) {
@@ -199,7 +217,6 @@ export async function syncWithRepo(silent, isRetry) {
     };
     const encodedPath = path.split('/').map(encodeURIComponent).join('/');
     const url = `https://api.github.com/repos/${repo}/contents/${encodedPath}`;
-    await ensureRepoBranch(repo, branch, headers);
 
     let fileSha = null;
     let merged = app.state;
@@ -212,7 +229,7 @@ export async function syncWithRepo(silent, isRetry) {
         merged = mergeRemoteData(app.state, remote);
       }
     } else if (getRes.status !== 404) {
-      throw new Error(`GET ${getRes.status}`);
+      throw new Error(await readGitHubError(getRes, `GET ${getRes.status}`));
     }
 
     app.state = merged;
@@ -225,15 +242,23 @@ export async function syncWithRepo(silent, isRetry) {
     };
     if (fileSha) body.sha = fileSha;
 
-    const putRes = await fetch(url, {
+    let putRes = await fetch(url, {
       method: 'PUT',
       headers,
       body: JSON.stringify(body)
     });
+    if ((putRes.status === 404 || putRes.status === 422) && !isRetry) {
+      await ensureRepoBranch(repo, branch, headers);
+      putRes = await fetch(url, {
+        method: 'PUT',
+        headers,
+        body: JSON.stringify(body)
+      });
+    }
     if (putRes.status === 409 && !isRetry) {
       return await syncWithRepo(silent, true);
     }
-    if (!putRes.ok) throw new Error(`PUT ${putRes.status}`);
+    if (!putRes.ok) throw new Error(await readGitHubError(putRes, `PUT ${putRes.status}`));
 
     app.syncConfig.lastSyncedAt = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
     saveSyncConfig();

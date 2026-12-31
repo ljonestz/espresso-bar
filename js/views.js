@@ -11,8 +11,8 @@ import {
   DEFAULT_SYNC_REPO,
   DEFAULT_SYNC_BRANCH,
   DEFAULT_SYNC_PATH
-} from './store.js?v=13';
-import { ensureAudio, triggerTickHaptic } from './haptics.js?v=13';
+} from './store.js?v=14';
+import { ensureAudio, triggerTickHaptic } from './haptics.js?v=14';
 
 const I = window.EspressoIcons;
 const D = window.EspressoData;
