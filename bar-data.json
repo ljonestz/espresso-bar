@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "updatedAt": "2026-12-31T13:51:10.577Z",
+  "updatedAt": "2026-12-31T13:51:23.292Z",
   "theme": "auto",
   "defaultDose": 18,
   "idleMinutes": 10,
@@ -288,7 +288,7 @@
       "restedBeforeFreeze": 4,
       "thawedDate": "2026-12-10",
       "slot": 2,
-      "grind": 13,
+      "grind": 12,
       "temp": "High",
       "strength": 2,
       "dose": 18,
@@ -298,7 +298,7 @@
       "targetTimeMin": 28,
       "targetTimeMax": 34,
       "notes": "Notes: floral, citrus, bergamot. High temperature and a 1:2.5 ratio help extract sweetness from dense Ethiopian beans.",
-      "coachCue": "Tighten to dial 13 to slow flow into the 28-34s post-drip window",
+      "coachCue": "Grind finer: 13 -> 12 (too fast)",
       "lastShot": {
         "grind": 13,
         "temp": "High",
@@ -312,7 +312,7 @@
         "at": "2026-12-31",
         "createdAt": "2026-12-31T13:51:08.806Z"
       },
-      "updatedAt": "2026-12-31T13:51:08.806Z"
+      "updatedAt": "2026-12-31T13:51:21.787Z"
     }
   ],
   "shots": [
@@ -331,7 +331,7 @@
       "verdict": null,
       "at": "2026-12-31",
       "createdAt": "2026-12-31T13:51:08.806Z",
-      "advice": "Logged pull"
+      "advice": "Grind finer: 13 -> 12 (too fast)"
     },
     {
       "id": "s_1798707353370",
