@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "updatedAt": "2027-01-01T14:21:36.681Z",
+  "updatedAt": "2027-01-01T14:21:39.418Z",
   "theme": "auto",
   "defaultDose": 18,
   "idleMinutes": 10,
@@ -332,7 +332,7 @@
       "verdict": 3,
       "at": "2027-01-01",
       "createdAt": "2027-01-01T14:21:34.643Z",
-      "advice": "Logged pull"
+      "advice": "Saved shot for Barista AI review"
     },
     {
       "id": "s_1798808400950",
