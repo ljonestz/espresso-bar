@@ -1,12 +1,12 @@
 {
   "schemaVersion": 1,
-  "updatedAt": "2027-01-01T19:29:42.690Z",
+  "updatedAt": "2027-01-01T19:30:42.902Z",
   "theme": "auto",
   "defaultDose": 18,
   "idleMinutes": 10,
   "soundHaptics": true,
   "todOverride": "",
-  "lastPulledBeanId": "b_chronic_10am",
+  "lastPulledBeanId": "b_chronic_11pm",
   "beans": [
     {
       "id": "b_chronic_10am",
@@ -101,7 +101,7 @@
       "restedBeforeFreeze": 0,
       "thawedDate": "",
       "slot": 3,
-      "grind": 8,
+      "grind": 7,
       "temp": "Low",
       "strength": 3,
       "dose": 18,
@@ -111,21 +111,21 @@
       "targetTimeMin": 22,
       "targetTimeMax": 26,
       "notes": "Drop to dial 6 as beans age. Manual stop at 28-30 g.",
-      "coachCue": "Hold settings",
+      "coachCue": "Grind finer: 8 -> 7 (too fast)",
       "lastShot": {
         "grind": 8,
         "temp": "Low",
         "strength": 3,
         "dose": 18,
-        "yieldG": 23,
-        "timeS": 12,
-        "tasteLevel": 4,
+        "yieldG": 37,
+        "timeS": 16,
+        "tasteLevel": null,
         "tags": [],
-        "verdict": 2,
-        "at": "2026-12-30",
-        "createdAt": "2026-12-30T21:17:33.923Z"
+        "verdict": 4,
+        "at": "2027-01-01",
+        "createdAt": "2027-01-01T19:30:40.957Z"
       },
-      "updatedAt": "2026-12-31T08:44:40.114Z",
+      "updatedAt": "2027-01-01T19:30:42.822Z",
       "storage": "fresh"
     },
     {
@@ -317,6 +317,23 @@
     }
   ],
   "shots": [
+    {
+      "id": "s_1798831840957",
+      "beanId": "b_chronic_11pm",
+      "beanName": "Chronic - 11 PM",
+      "grind": 8,
+      "temp": "Low",
+      "strength": 3,
+      "dose": 18,
+      "yieldG": 37,
+      "timeS": 16,
+      "tasteLevel": null,
+      "tags": [],
+      "verdict": 4,
+      "at": "2027-01-01",
+      "createdAt": "2027-01-01T19:30:40.957Z",
+      "advice": "Grind finer: 8 -> 7 (too fast)"
+    },
     {
       "id": "s_1798813294643",
       "beanId": "b_chronic_10am",
