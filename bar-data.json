@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "updatedAt": "2027-01-01T14:16:09.202Z",
+  "updatedAt": "2027-01-01T14:16:34.321Z",
   "theme": "auto",
   "defaultDose": 18,
   "idleMinutes": 10,
@@ -20,7 +20,7 @@
       "frozen": false,
       "restedBeforeFreeze": 0,
       "thawedDate": "",
-      "slot": 0,
+      "slot": 1,
       "grind": 12,
       "temp": "Med",
       "strength": 3,
@@ -44,7 +44,7 @@
         "verdict": 4,
         "at": "2026-12-16"
       },
-      "updatedAt": "2026-12-16T10:00:00Z",
+      "updatedAt": "2027-01-01T14:16:32.755Z",
       "storage": "fresh"
     },
     {
@@ -59,7 +59,7 @@
       "frozen": true,
       "restedBeforeFreeze": 4,
       "thawedDate": "2026-12-12",
-      "slot": 1,
+      "slot": 0,
       "grind": 9,
       "temp": "High",
       "strength": 3,
@@ -84,7 +84,7 @@
         "at": "2026-12-30",
         "createdAt": "2026-12-30T14:44:40.350Z"
       },
-      "updatedAt": "2027-01-01T14:16:07.219Z",
+      "updatedAt": "2027-01-01T14:16:32.755Z",
       "storage": "thawed"
     },
     {
