@@ -1,12 +1,12 @@
 {
   "schemaVersion": 1,
-  "updatedAt": "2027-01-02T14:13:54.386Z",
+  "updatedAt": "2027-01-02T14:14:20.048Z",
   "theme": "auto",
   "defaultDose": 18,
   "idleMinutes": 10,
   "soundHaptics": true,
   "todOverride": "",
-  "lastPulledBeanId": "b_chronic_10am",
+  "lastPulledBeanId": "b_chronic_04pm",
   "beans": [
     {
       "id": "b_chronic_10am",
@@ -73,19 +73,19 @@
       "notes": "Stop before 38 g to avoid woodiness. Drop temp to Low if woody.",
       "coachCue": "Raise temp: Med -> High",
       "lastShot": {
-        "grind": 9,
-        "temp": "Med",
+        "grind": 8,
+        "temp": "High",
         "strength": 3,
         "dose": 18,
-        "yieldG": 34,
-        "timeS": 28,
-        "tasteLevel": 2,
+        "yieldG": 37,
+        "timeS": 24,
+        "tasteLevel": null,
         "tags": [],
-        "verdict": 4,
-        "at": "2026-12-30",
-        "createdAt": "2026-12-30T14:44:40.350Z"
+        "verdict": 5,
+        "at": "2027-01-02",
+        "createdAt": "2027-01-02T14:14:18.481Z"
       },
-      "updatedAt": "2027-01-02T14:13:52.888Z",
+      "updatedAt": "2027-01-02T14:14:18.481Z",
       "storage": "thawed"
     },
     {
@@ -317,6 +317,23 @@
     }
   ],
   "shots": [
+    {
+      "id": "s_1798899258481",
+      "beanId": "b_chronic_04pm",
+      "beanName": "Chronic - 04PM",
+      "grind": 8,
+      "temp": "High",
+      "strength": 3,
+      "dose": 18,
+      "yieldG": 37,
+      "timeS": 24,
+      "tasteLevel": null,
+      "tags": [],
+      "verdict": 5,
+      "at": "2027-01-02",
+      "createdAt": "2027-01-02T14:14:18.481Z",
+      "advice": "Logged pull"
+    },
     {
       "id": "s_1798883560852",
       "beanId": "b_chronic_10am",
