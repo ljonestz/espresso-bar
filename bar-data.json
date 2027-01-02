@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "updatedAt": "2027-01-02T14:13:20.514Z",
+  "updatedAt": "2027-01-02T14:13:40.233Z",
   "theme": "auto",
   "defaultDose": 18,
   "idleMinutes": 10,
@@ -45,7 +45,7 @@
         "at": "2027-01-02",
         "createdAt": "2027-01-02T09:52:40.852Z"
       },
-      "updatedAt": "2027-01-02T14:13:19.017Z",
+      "updatedAt": "2027-01-02T14:13:38.689Z",
       "storage": "fresh"
     },
     {
