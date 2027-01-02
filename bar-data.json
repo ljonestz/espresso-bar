@@ -1,12 +1,12 @@
 {
   "schemaVersion": 1,
-  "updatedAt": "2027-01-02T09:51:08.625Z",
+  "updatedAt": "2027-01-02T09:52:42.807Z",
   "theme": "auto",
   "defaultDose": 18,
   "idleMinutes": 10,
   "soundHaptics": true,
   "todOverride": "",
-  "lastPulledBeanId": "b_chronic_11pm",
+  "lastPulledBeanId": "b_chronic_10am",
   "beans": [
     {
       "id": "b_chronic_10am",
@@ -37,15 +37,15 @@
         "temp": "Med",
         "strength": 3,
         "dose": 18,
-        "yieldG": 40,
-        "timeS": 13,
-        "tasteLevel": 2,
+        "yieldG": 38,
+        "timeS": 15,
+        "tasteLevel": null,
         "tags": [],
-        "verdict": 3,
-        "at": "2027-01-01",
-        "createdAt": "2027-01-01T14:21:34.643Z"
+        "verdict": 4,
+        "at": "2027-01-02",
+        "createdAt": "2027-01-02T09:52:40.852Z"
       },
-      "updatedAt": "2027-01-01T14:21:34.643Z",
+      "updatedAt": "2027-01-02T09:52:40.852Z",
       "storage": "fresh"
     },
     {
@@ -317,6 +317,23 @@
     }
   ],
   "shots": [
+    {
+      "id": "s_1798883560852",
+      "beanId": "b_chronic_10am",
+      "beanName": "Chronic - 10AM",
+      "grind": 12,
+      "temp": "Med",
+      "strength": 3,
+      "dose": 18,
+      "yieldG": 38,
+      "timeS": 15,
+      "tasteLevel": null,
+      "tags": [],
+      "verdict": 4,
+      "at": "2027-01-02",
+      "createdAt": "2027-01-02T09:52:40.852Z",
+      "advice": "Logged pull"
+    },
     {
       "id": "s_1798831840957",
       "beanId": "b_chronic_11pm",
