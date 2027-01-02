@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "updatedAt": "2027-01-02T09:52:42.807Z",
+  "updatedAt": "2027-01-02T09:52:55.415Z",
   "theme": "auto",
   "defaultDose": 18,
   "idleMinutes": 10,
@@ -21,7 +21,7 @@
       "restedBeforeFreeze": 0,
       "thawedDate": "",
       "slot": 1,
-      "grind": 12,
+      "grind": 10,
       "temp": "Med",
       "strength": 3,
       "dose": 18,
@@ -31,7 +31,7 @@
       "targetTimeMin": 27,
       "targetTimeMax": 30,
       "notes": "Try 40-42 g if sharp; High temp if sour or dosing straight from frozen.",
-      "coachCue": "Dial 12 felt right. If it tastes sharp, stretch toward 42 g or bump temp up.",
+      "coachCue": "Grind finer: 12 -> 10 (too fast)",
       "lastShot": {
         "grind": 12,
         "temp": "Med",
@@ -45,7 +45,7 @@
         "at": "2027-01-02",
         "createdAt": "2027-01-02T09:52:40.852Z"
       },
-      "updatedAt": "2027-01-02T09:52:40.852Z",
+      "updatedAt": "2027-01-02T09:52:53.905Z",
       "storage": "fresh"
     },
     {
@@ -332,7 +332,7 @@
       "verdict": 4,
       "at": "2027-01-02",
       "createdAt": "2027-01-02T09:52:40.852Z",
-      "advice": "Logged pull"
+      "advice": "Grind finer: 12 -> 10 (too fast)"
     },
     {
       "id": "s_1798831840957",
