@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "updatedAt": "2027-01-02T14:14:20.048Z",
+  "updatedAt": "2027-01-02T14:14:22.418Z",
   "theme": "auto",
   "defaultDose": 18,
   "idleMinutes": 10,
@@ -61,7 +61,7 @@
       "restedBeforeFreeze": 4,
       "thawedDate": "2026-12-12",
       "slot": 1,
-      "grind": 9,
+      "grind": 8,
       "temp": "High",
       "strength": 3,
       "dose": 18,
@@ -71,7 +71,7 @@
       "targetTimeMin": 25,
       "targetTimeMax": 29,
       "notes": "Stop before 38 g to avoid woodiness. Drop temp to Low if woody.",
-      "coachCue": "Raise temp: Med -> High",
+      "coachCue": "Dialed in at 5/5 (Grind 8, High temp)",
       "lastShot": {
         "grind": 8,
         "temp": "High",
@@ -85,7 +85,7 @@
         "at": "2027-01-02",
         "createdAt": "2027-01-02T14:14:18.481Z"
       },
-      "updatedAt": "2027-01-02T14:14:18.481Z",
+      "updatedAt": "2027-01-02T14:14:20.917Z",
       "storage": "thawed"
     },
     {
@@ -332,7 +332,7 @@
       "verdict": 5,
       "at": "2027-01-02",
       "createdAt": "2027-01-02T14:14:18.481Z",
-      "advice": "Logged pull"
+      "advice": "Dialed in at 5/5 (Grind 8, High temp)"
     },
     {
       "id": "s_1798883560852",
